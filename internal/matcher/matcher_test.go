@@ -340,6 +340,18 @@ func TestClassicalCatalogueReferenceBoost(t *testing.T) {
 	}
 }
 
+func TestClassicalCatalogueReferenceBoostResolvesAliases(t *testing.T) {
+	t.Parallel()
+	classical := resolvedMatcher(t, New(Options{}), service.MatchProfileClassical, nil)
+	song := model.Song{Name: "Mozart Requiem KV 626"}
+	video := model.Video{BVID: "canonical-alias", Title: "Mozart: Requiem in D minor, K. 626"}
+
+	result := classical.Match(song, []model.Video{video}, 1)[0]
+	if result.TitleScore != 100 {
+		t.Fatalf("classical alias title score = %v, want 100", result.TitleScore)
+	}
+}
+
 func TestClassicalCatalogueBoostUsesAnySharedReferenceAndCustomWeights(t *testing.T) {
 	t.Parallel()
 	weights := service.MatchWeights{Title: 7}
