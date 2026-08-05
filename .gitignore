@@ -9,3 +9,10 @@
 /w.txt
 /w-up.txt
 *.exe
+
+# ML experiment artifacts
+/experiments/match-ranker/.venv/
+/experiments/match-ranker/data/
+/experiments/match-ranker/model/
+/experiments/match-ranker/__pycache__/
+/experiments/match-ranker/*.pyc
