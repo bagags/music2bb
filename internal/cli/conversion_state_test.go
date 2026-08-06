@@ -241,6 +241,64 @@ func TestWriteReceiptsAreAdditiveAndPartitionedByFavorite(t *testing.T) {
 	}
 }
 
+func TestMatchFingerprintInvalidatesOnlyAutomaticOutcomes(t *testing.T) {
+	root := t.TempDir()
+	rawURL := "https://music.example/fingerprint"
+	automaticSong := music2bb.Song{Name: "Automatic", SourceID: "source:auto"}
+	manualSong := music2bb.Song{Name: "Manual", SourceID: "source:manual"}
+	automaticVideo := music2bb.Video{BVID: "BV-auto"}
+	manualVideo := music2bb.Video{BVID: "BV-manual"}
+	legacy := newConversionState(root, rawURL, time.Now)
+	if err := legacy.saveOutcome(music2bb.MatchResult{Song: automaticSong, Video: &automaticVideo, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.saveDecision(music2bb.MatchResult{Song: manualSong, Video: &manualVideo, HasSelection: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.saveWriteSuccess(9, "BV-written"); err != nil {
+		t.Fatal(err)
+	}
+
+	currentFingerprint := matchFingerprint{Mode: music2bb.MatchModeStandard, Profile: "default", SHA256: "sha-one"}
+	current := newConversionState(root, rawURL, time.Now)
+	current.setMatchFingerprint(currentFingerprint)
+	restored, err := current.restore([]music2bb.Song{automaticSong, manualSong}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := restored[stableSongID(automaticSong)]; ok {
+		t.Fatalf("legacy automatic outcome survived fingerprint adoption: %#v", restored)
+	}
+	if got := restored[stableSongID(manualSong)]; !got.ManualOverride || got.Video == nil || got.Video.BVID != "BV-manual" {
+		t.Fatalf("manual decision was not preserved: %#v", got)
+	}
+	if receipts, err := current.successfulWrites(9); err != nil || len(receipts) != 1 {
+		t.Fatalf("write receipts = %#v, %v", receipts, err)
+	}
+
+	if err := current.saveOutcome(music2bb.MatchResult{Song: automaticSong, Video: &automaticVideo, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	changed := newConversionState(root, rawURL, time.Now)
+	changed.setMatchFingerprint(matchFingerprint{Mode: music2bb.MatchModeClassical, Profile: "custom", SHA256: "sha-two"})
+	restored, err = changed.restore([]music2bb.Song{automaticSong, manualSong}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := restored[stableSongID(automaticSong)]; ok {
+		t.Fatalf("automatic outcome survived fingerprint change: %#v", restored)
+	}
+	if got := restored[stableSongID(manualSong)]; got.Video == nil || got.Video.BVID != "BV-manual" {
+		t.Fatalf("manual decision after fingerprint change = %#v", got)
+	}
+	if changed.document.MatchFingerprint == nil || *changed.document.MatchFingerprint != (matchFingerprint{Mode: music2bb.MatchModeClassical, Profile: "custom", SHA256: "sha-two"}) {
+		t.Fatalf("checkpoint fingerprint = %#v", changed.document.MatchFingerprint)
+	}
+	if receipts, err := changed.successfulWrites(9); err != nil || len(receipts) != 1 {
+		t.Fatalf("changed fingerprint receipts = %#v, %v", receipts, err)
+	}
+}
+
 func TestLegacyV1CheckpointWithoutWritesRemainsReadable(t *testing.T) {
 	root := t.TempDir()
 	state := newConversionState(root, "https://music.example/list", time.Now)

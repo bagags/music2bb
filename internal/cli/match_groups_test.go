@@ -16,7 +16,7 @@ func TestBuildMatchReviewUnitsGroupsExactClassicalVideosInPlaylistOrder(t *testi
 		classicalGroupOutcome("movement two", shared, 100, 60),
 	}
 
-	units := buildMatchReviewUnits(outcomes, music2bb.MatchProfileClassical)
+	units := buildMatchReviewUnits(outcomes, music2bb.MatchModeClassical, music2bb.KeywordProfileDefault)
 	if len(units) != 2 || !reflect.DeepEqual(units[0].Members, []int{0, 2}) || !reflect.DeepEqual(units[1].Members, []int{1}) {
 		t.Fatalf("review units = %#v", units)
 	}
@@ -26,14 +26,14 @@ func TestBuildMatchReviewUnitsKeepsUnsafeAndManualResultsSeparate(t *testing.T) 
 	shared := music2bb.Video{BVID: "BV-shared", Title: "Complete work"}
 	tests := []struct {
 		name     string
-		profile  music2bb.MatchProfile
+		mode     music2bb.MatchMode
 		mutate   func(*music2bb.MatchResult)
 		wantUnit int
 	}{
-		{name: "standard profile", profile: music2bb.MatchProfileStandard, wantUnit: 2},
-		{name: "non exact title", profile: music2bb.MatchProfileClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.TitleScore = 99 }, wantUnit: 2},
-		{name: "weak total", profile: music2bb.MatchProfileClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.Score = 44.9 }, wantUnit: 2},
-		{name: "manual override", profile: music2bb.MatchProfileClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.ManualOverride = true }, wantUnit: 2},
+		{name: "standard mode", mode: music2bb.MatchModeStandard, wantUnit: 2},
+		{name: "non exact title", mode: music2bb.MatchModeClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.TitleScore = 99 }, wantUnit: 2},
+		{name: "weak total", mode: music2bb.MatchModeClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.Score = 44.9 }, wantUnit: 2},
+		{name: "manual override", mode: music2bb.MatchModeClassical, mutate: func(outcome *music2bb.MatchResult) { outcome.ManualOverride = true }, wantUnit: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestBuildMatchReviewUnitsKeepsUnsafeAndManualResultsSeparate(t *testing.T) 
 			if tt.mutate != nil {
 				tt.mutate(&outcomes[1])
 			}
-			units := buildMatchReviewUnits(outcomes, tt.profile)
+			units := buildMatchReviewUnits(outcomes, tt.mode, music2bb.KeywordProfileDefault)
 			if len(units) != tt.wantUnit {
 				t.Fatalf("review units = %#v", units)
 			}
@@ -69,10 +69,10 @@ func TestSelectedOutcomeCountsSeparatesTracksAndVideos(t *testing.T) {
 func classicalGroupOutcome(name string, video music2bb.Video, titleScore, score float64) music2bb.MatchResult {
 	selected := video
 	candidateVideo := video
-	candidate := music2bb.MatchResult{Video: &candidateVideo, TitleScore: titleScore, KeywordScore: titleScore, Score: score}
+	candidate := music2bb.MatchResult{Video: &candidateVideo, TitleScore: titleScore, Score: score}
 	return music2bb.MatchResult{
 		Song: music2bb.Song{Name: name}, Video: &selected, HasSelection: true, Matched: true,
-		TitleScore: titleScore, KeywordScore: titleScore, Score: score,
+		TitleScore: titleScore, Score: score,
 		SearchStatus: music2bb.SearchStatusCompleted, Candidates: []music2bb.MatchResult{candidate},
 	}
 }

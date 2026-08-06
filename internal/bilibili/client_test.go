@@ -141,7 +141,7 @@ func TestAnonymousSearchExcludesAccountCookiesAndDeduplicatesConcurrentRequests(
 	if calls := searchCalls.Load(); calls != 1 {
 		t.Fatalf("search calls = %d, want 1", calls)
 	}
-	if got := results[0][0]; got.Title != "Fixture Song" || got.PlayCount != 1200 || !got.IsVerified || !got.IsOfficial {
+	if got := results[0][0]; got.Title != "Fixture Song" || got.PlayCount != 1200 || !got.IsVerified {
 		t.Fatalf("parsed video = %#v", got)
 	}
 	results[0][0].Tags[0] = "mutated"

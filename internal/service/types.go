@@ -39,32 +39,42 @@ type MatchOptions struct {
 	SearchPages       int
 	TopK              int
 	Workers           int
-	Profile           MatchProfile
+	Mode              MatchMode
+	Profile           KeywordProfile
 	Weights           *MatchWeights
 	SearchIdentity    SearchIdentity
 	SearchBudget      int
 	SearchCachePolicy SearchCachePolicy
 }
 
-type MatchProfile string
+type MatchMode string
 
 const (
-	MatchProfileStandard  MatchProfile = "standard"
-	MatchProfileClassical MatchProfile = "classical"
+	MatchModeStandard  MatchMode = "standard"
+	MatchModeClassical MatchMode = "classical"
 )
+
+type KeywordProfile string
+
+const KeywordProfileDefault KeywordProfile = "default"
+
+type KeywordProfileInfo struct {
+	Name   KeywordProfile
+	SHA256 string
+}
 
 type MatchWeights struct {
 	Title      float64
 	Artist     float64
-	Quality    float64
-	Official   float64
+	Preference float64
 	Popularity float64
 	Uploader   float64
 }
 
 type CandidateSearchOptions struct {
 	Limit             int
-	Profile           MatchProfile
+	Mode              MatchMode
+	Profile           KeywordProfile
 	Weights           *MatchWeights
 	SearchIdentity    SearchIdentity
 	SearchCachePolicy SearchCachePolicy
@@ -235,5 +245,9 @@ type MatchStrategy interface {
 // MatchStrategyResolver creates an immutable scorer for one public operation.
 // Strategies that only support the standard defaults may omit this interface.
 type MatchStrategyResolver interface {
-	ResolveMatchStrategy(MatchProfile, *MatchWeights) (MatchStrategy, error)
+	ResolveMatchStrategy(MatchMode, KeywordProfile, *MatchWeights) (MatchStrategy, error)
+}
+
+type KeywordProfileResolver interface {
+	ResolveKeywordProfile(KeywordProfile) (KeywordProfileInfo, error)
 }

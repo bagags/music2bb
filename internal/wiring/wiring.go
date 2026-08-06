@@ -5,6 +5,7 @@ package wiring
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -37,6 +38,7 @@ type Options struct {
 	Sleep               netx.Sleeper
 	CookieStore         bilibili.CookieStore
 	SearchCache         bilibili.SearchCache
+	ProfileLoader       func(string) (string, error)
 	BrowserManager      *browser.Manager
 	BrowserExtractor    playlist.BrowserExtractor
 	BrowserExecutable   string
@@ -148,11 +150,20 @@ func New(options Options) (*Components, error) {
 		appleMusicHTTP.CloseIdleConnections()
 		return nil, err
 	}
-	scorer := matcher.New(matcher.Options{
-		BlockKeywords:     state.BlockKeywords,
-		QualityKeywords:   state.QualityKeywords,
-		WeightedUploaders: state.WeightedUploaders,
-	})
+	loadProfile := options.ProfileLoader
+	if loadProfile == nil {
+		loadProfile = func(name string) (string, error) {
+			if state.KeywordProfiles != nil {
+				raw, ok := state.KeywordProfiles[name]
+				if !ok {
+					return "", fmt.Errorf("keyword profile %q does not exist", name)
+				}
+				return raw, nil
+			}
+			return config.ReadKeywordProfile(state.Paths, name)
+		}
+	}
+	scorer := matcher.New(matcher.Options{LoadProfile: loadProfile})
 	adapter := &bilibiliAdapter{client: bili}
 	engine, err := service.New(service.Dependencies{
 		Playlist: &playlistAdapter{coordinator: coordinator},
@@ -180,9 +191,13 @@ func New(options Options) (*Components, error) {
 }
 
 func cloneConfig(source config.Config) config.Config {
-	source.BlockKeywords = append([]string(nil), source.BlockKeywords...)
-	source.QualityKeywords = append([]string(nil), source.QualityKeywords...)
-	source.WeightedUploaders = append([]string(nil), source.WeightedUploaders...)
+	if source.KeywordProfiles != nil {
+		profiles := make(map[string]string, len(source.KeywordProfiles))
+		for name, raw := range source.KeywordProfiles {
+			profiles[name] = raw
+		}
+		source.KeywordProfiles = profiles
+	}
 	source.Migration.Copied = append([]string(nil), source.Migration.Copied...)
 	return source
 }

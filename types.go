@@ -36,7 +36,6 @@ type Video struct {
 	DanmakuCount  int64
 	Description   string
 	Tags          []string
-	IsOfficial    bool
 	IsVerified    bool
 }
 
@@ -45,16 +44,12 @@ func (v Video) URL() string { return "https://www.bilibili.com/video/" + v.BVID 
 // MatchResult represents either a selected result returned by Match or one
 // ranked candidate returned by SearchCandidates/in Candidates.
 type MatchResult struct {
-	Song        Song
-	Video       *Video
-	Score       float64
-	TitleScore  float64
-	ArtistScore float64
-	// KeywordScore remains an alias of TitleScore for source compatibility.
-	// Deprecated: use TitleScore.
-	KeywordScore    float64
-	QualityScore    float64
-	OfficialScore   float64
+	Song            Song
+	Video           *Video
+	Score           float64
+	TitleScore      float64
+	ArtistScore     float64
+	PreferenceScore float64
 	PopularityScore float64
 	UploaderScore   float64
 	Matched         bool
@@ -217,9 +212,7 @@ type Cookie struct {
 }
 
 type StoredState struct {
-	BlockKeywords     []string
-	QualityKeywords   []string
-	WeightedUploaders []string
-	Cookies           []Cookie
-	HasCookies        bool
+	KeywordProfiles map[string]string
+	Cookies         []Cookie
+	HasCookies      bool
 }

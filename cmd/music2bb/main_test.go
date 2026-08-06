@@ -32,7 +32,8 @@ func TestMainConsumesPublicBackend(t *testing.T) {
 }
 
 func TestRunRejectsInvalidBrowserExecutable(t *testing.T) {
-	exit := run([]string{"version", "--browser-executable", filepath.Join(t.TempDir(), "missing")})
+	root := t.TempDir()
+	exit := run([]string{"version", "--config-dir", root, "--browser-executable", filepath.Join(root, "missing")})
 	if exit != cli.ExitInvalidInput {
 		t.Fatalf("exit = %d, want %d", exit, cli.ExitInvalidInput)
 	}

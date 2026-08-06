@@ -3,6 +3,8 @@ package music2bb
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,9 +33,7 @@ func (s *memoryStorage) Load() (StoredState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := s.state
-	result.BlockKeywords = append([]string(nil), result.BlockKeywords...)
-	result.QualityKeywords = append([]string(nil), result.QualityKeywords...)
-	result.WeightedUploaders = append([]string(nil), result.WeightedUploaders...)
+	result.KeywordProfiles = cloneKeywordProfiles(result.KeywordProfiles)
 	result.Cookies = append([]Cookie(nil), result.Cookies...)
 	return result, nil
 }
@@ -72,8 +72,7 @@ func jsonResponse(body string) *http.Response {
 
 func testStorage() *memoryStorage {
 	return &memoryStorage{state: StoredState{
-		BlockKeywords: []string{"cover"}, QualityKeywords: []string{"official"},
-		WeightedUploaders: []string{"trusted"}, HasCookies: true,
+		KeywordProfiles: map[string]string{"default": "version=1\nwhitelist=[]\nblacklist=[]\nregex=[]\n"}, HasCookies: true,
 		Cookies: []Cookie{
 			{Name: "buvid3", Value: "fingerprint", Domain: ".bilibili.com", Path: "/"},
 			{Name: "bili_jct", Value: "csrf", Domain: ".bilibili.com", Path: "/"},
@@ -100,9 +99,7 @@ func TestLogoutClearsStoredCookiesAndPreservesConfiguration(t *testing.T) {
 	if state.HasCookies || len(state.Cookies) != 0 {
 		t.Fatalf("cookies were not cleared: %#v", state.Cookies)
 	}
-	if !reflect.DeepEqual(state.BlockKeywords, []string{"cover"}) ||
-		!reflect.DeepEqual(state.QualityKeywords, []string{"official"}) ||
-		!reflect.DeepEqual(state.WeightedUploaders, []string{"trusted"}) {
+	if !reflect.DeepEqual(state.KeywordProfiles, map[string]string{"default": "version=1\nwhitelist=[]\nblacklist=[]\nregex=[]\n"}) {
 		t.Fatalf("configuration changed during logout: %#v", state)
 	}
 }
@@ -615,10 +612,10 @@ func TestInvalidInputUsesMachineReadableCategory(t *testing.T) {
 
 func TestMatchWeightPresetsAndInvalidConfigurations(t *testing.T) {
 	t.Parallel()
-	if got := StandardMatchWeights(); got != (MatchWeights{Title: 40, Artist: 25, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}) {
+	if got := StandardMatchWeights(); got != (MatchWeights{Title: 40, Artist: 25, Preference: 20, Popularity: 10, Uploader: 5}) {
 		t.Fatalf("standard preset = %#v", got)
 	}
-	if got := ClassicalMatchWeights(); got != (MatchWeights{Title: 55, Artist: 10, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}) {
+	if got := ClassicalMatchWeights(); got != (MatchWeights{Title: 55, Artist: 10, Preference: 20, Popularity: 10, Uploader: 5}) {
 		t.Fatalf("classical preset = %#v", got)
 	}
 
@@ -639,12 +636,71 @@ func TestMatchWeightPresetsAndInvalidConfigurations(t *testing.T) {
 			t.Fatalf("invalid weights %#v category = %q (err=%v)", weights, CategoryOf(err), err)
 		}
 	}
-	_, err := engine.SearchCandidatesWithOptions(context.Background(), Song{Name: "song"}, "query", CandidateSearchOptions{Profile: MatchProfile("unknown")})
+	_, err := engine.SearchCandidatesWithOptions(context.Background(), Song{Name: "song"}, "query", CandidateSearchOptions{Mode: MatchMode("unknown")})
 	if CategoryOf(err) != ErrorInvalidInput {
 		t.Fatalf("unknown profile category = %q (err=%v)", CategoryOf(err), err)
 	}
+	_, err = engine.SearchCandidatesWithOptions(context.Background(), Song{Name: "song"}, "query", CandidateSearchOptions{Profile: "missing"})
+	if CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("missing profile category = %q (err=%v)", CategoryOf(err), err)
+	}
+	_, err = engine.SearchCandidatesWithOptions(context.Background(), Song{Name: "song"}, "query", CandidateSearchOptions{Profile: "   "})
+	if CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("whitespace profile category = %q (err=%v)", CategoryOf(err), err)
+	}
 	if searchCalls.Load() != 0 {
 		t.Fatalf("invalid configuration reached backend %d time(s)", searchCalls.Load())
+	}
+}
+
+func TestResolveKeywordProfileUsesStorageAtFirstUseAndCachesSuccess(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	rawBeforeNew := "version=1\nwhitelist=[]\nblacklist=['before']\nregex=[]\n"
+	rawAtFirstUse := "version=1\nwhitelist=[]\nblacklist=['first']\nregex=[]\n"
+	rawAfterCache := "version=1\nwhitelist=[]\nblacklist=['after']\nregex=[]\n"
+	storage := &memoryStorage{state: StoredState{KeywordProfiles: map[string]string{
+		"default": "version=1\nwhitelist=[]\nblacklist=[]\nregex=[]\n",
+		"custom":  rawBeforeNew,
+		"retry":   "version=2\n",
+	}}}
+	engine, err := New(Config{ConfigDir: filepath.Join(root, "config"), CacheDir: filepath.Join(root, "cache")}, WithStorage(storage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	state, _ := storage.Load()
+	state.KeywordProfiles["custom"] = rawAtFirstUse
+	if err := storage.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	name, digest, err := engine.ResolveKeywordProfile("custom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256([]byte(rawAtFirstUse))
+	if name != "custom" || digest != hex.EncodeToString(wantDigest[:]) {
+		t.Fatalf("resolved = %q %q", name, digest)
+	}
+	state, _ = storage.Load()
+	state.KeywordProfiles["custom"] = rawAfterCache
+	if err := storage.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	_, cachedDigest, err := engine.ResolveKeywordProfile("custom")
+	if err != nil || cachedDigest != digest {
+		t.Fatalf("cached resolve = %q, %v", cachedDigest, err)
+	}
+	if _, _, err := engine.ResolveKeywordProfile("retry"); CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("invalid retry profile = %v", err)
+	}
+	state, _ = storage.Load()
+	state.KeywordProfiles["retry"] = "version=1\nwhitelist=[]\nblacklist=[]\nregex=[]\n"
+	if err := storage.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := engine.ResolveKeywordProfile("retry"); err != nil {
+		t.Fatalf("failed profile result was cached: %v", err)
 	}
 }
 
@@ -665,7 +721,7 @@ func TestCandidateSearchProfilesAreIsolatedPerConcurrentCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	standard, err := engine.SearchCandidatesWithOptions(context.Background(), song, "query", CandidateSearchOptions{Limit: 2, Profile: MatchProfileStandard})
+	standard, err := engine.SearchCandidatesWithOptions(context.Background(), song, "query", CandidateSearchOptions{Limit: 2, Mode: MatchModeStandard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,24 +746,24 @@ func TestCandidateSearchProfilesAreIsolatedPerConcurrentCall(t *testing.T) {
 	var group sync.WaitGroup
 	errs := make(chan error, calls)
 	for index := 0; index < calls; index++ {
-		profile := MatchProfileStandard
+		mode := MatchModeStandard
 		want := "BV-artist"
 		if index%2 == 1 {
-			profile = MatchProfileClassical
+			mode = MatchModeClassical
 			want = "BV-exact"
 		}
 		group.Add(1)
-		go func(profile MatchProfile, want string) {
+		go func(mode MatchMode, want string) {
 			defer group.Done()
-			results, searchErr := engine.SearchCandidatesWithOptions(context.Background(), song, "query", CandidateSearchOptions{Limit: 2, Profile: profile})
+			results, searchErr := engine.SearchCandidatesWithOptions(context.Background(), song, "query", CandidateSearchOptions{Limit: 2, Mode: mode})
 			if searchErr != nil {
 				errs <- searchErr
 				return
 			}
 			if len(results) != 2 || results[0].Video == nil || results[0].Video.BVID != want {
-				errs <- fmt.Errorf("profile %q first result = %#v, want %s", profile, results, want)
+				errs <- fmt.Errorf("mode %q first result = %#v, want %s", mode, results, want)
 			}
-		}(profile, want)
+		}(mode, want)
 	}
 	group.Wait()
 	close(errs)
@@ -716,13 +772,13 @@ func TestCandidateSearchProfilesAreIsolatedPerConcurrentCall(t *testing.T) {
 	}
 }
 
-func TestPublicMatchScoresExposeTitleArtistAndKeywordAlias(t *testing.T) {
+func TestPublicMatchScoresExposeTitleArtistAndPreference(t *testing.T) {
 	t.Parallel()
 	video := model.Video{BVID: "BV1"}
 	converted := candidateFromInternal(model.MatchResult{
-		Video: &video, Score: 70, TitleScore: 88, ArtistScore: 77, KeywordScore: 88,
+		Video: &video, Score: 70, TitleScore: 88, ArtistScore: 77, PreferenceScore: 12,
 	})
-	if converted.TitleScore != 88 || converted.ArtistScore != 77 || converted.KeywordScore != converted.TitleScore {
+	if converted.TitleScore != 88 || converted.ArtistScore != 77 || converted.PreferenceScore != 12 {
 		t.Fatalf("public scores = %#v", converted)
 	}
 }
@@ -756,7 +812,7 @@ func TestClassicalMatchStartsWithTitleAndStopsAtHighConfidence(t *testing.T) {
 	})
 	engine := newTestEngine(t, transport, WithRateLimiter(&countingLimiter{}))
 	outcomes, err := engine.Match(context.Background(), []Song{{Name: "Moon Light Sonata", Artist: "Right Artist"}}, MatchOptions{
-		SearchPages: 1, TopK: 3, Workers: 1, Profile: MatchProfileClassical,
+		SearchPages: 1, TopK: 3, Workers: 1, Mode: MatchModeClassical,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)

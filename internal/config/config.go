@@ -1,5 +1,5 @@
-// Package config resolves persistent state paths, imports legacy Python state,
-// and loads matcher lists without process-wide mutable globals.
+// Package config resolves persistent state paths, imports legacy cookie state,
+// and materializes the built-in keyword profile.
 package config
 
 import (
@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 )
 
@@ -20,8 +19,8 @@ const (
 	migrationMarkerName = ".migration-v2"
 )
 
-//go:embed defaults/*.txt
-var defaultLists embed.FS
+//go:embed defaults/default.toml
+var defaultProfiles embed.FS
 
 // Options controls path resolution and first-run migration. Empty path fields
 // use platform defaults. WorkingDir and ExecutableDir are injectable so tests
@@ -41,9 +40,7 @@ type Paths struct {
 	CacheDir            string
 	CookieFile          string
 	AnonymousCookieFile string
-	BlockFile           string
-	QualityFile         string
-	UploaderFile        string
+	ProfilesDir         string
 	MigrationMarker     string
 	SearchCacheDir      string
 	ConversionsDir      string
@@ -56,14 +53,12 @@ type MigrationResult struct {
 	Copied          []string
 }
 
-// Config is an immutable-by-convention snapshot. Load returns fresh keyword
-// slices so callers cannot mutate embedded defaults or another engine.
+// Config is an immutable-by-convention resolved state snapshot. A non-nil
+// KeywordProfiles map selects injected storage instead of filesystem profiles.
 type Config struct {
 	Paths
-	BlockKeywords     []string
-	QualityKeywords   []string
-	WeightedUploaders []string
-	Migration         MigrationResult
+	KeywordProfiles map[string]string
+	Migration       MigrationResult
 }
 
 // Resolve computes config and cache paths without creating them.
@@ -95,9 +90,7 @@ func Resolve(options Options) (Paths, error) {
 		CacheDir:            cacheDir,
 		CookieFile:          filepath.Join(dir, "cookies", "bilibili.json"),
 		AnonymousCookieFile: filepath.Join(dir, "cookies", "bilibili-anonymous.json"),
-		BlockFile:           filepath.Join(dir, "b.txt"),
-		QualityFile:         filepath.Join(dir, "w.txt"),
-		UploaderFile:        filepath.Join(dir, "w-up.txt"),
+		ProfilesDir:         filepath.Join(dir, "profiles"),
 		MigrationMarker:     filepath.Join(dir, migrationMarkerName),
 		SearchCacheDir:      filepath.Join(cacheDir, "search", "v1"),
 		ConversionsDir:      filepath.Join(dir, "conversions", "v1"),
@@ -105,9 +98,8 @@ func Resolve(options Options) (Paths, error) {
 	}, nil
 }
 
-// Load prepares the state directory, performs first-run migration, and loads
-// external keyword lists when present. An existing external file overrides the
-// embedded list even when it intentionally contains no keywords.
+// Load prepares the state directory, performs first-run cookie migration, and
+// atomically materializes profiles/default.toml when it is missing.
 func Load(options Options) (Config, error) {
 	paths, err := Resolve(options)
 	if err != nil {
@@ -128,28 +120,11 @@ func Load(options Options) (Config, error) {
 			return Config{}, err
 		}
 	}
-	if err := materializeEditableLists(paths); err != nil {
+	if err := materializeDefaultProfile(paths); err != nil {
 		return Config{}, err
 	}
-
-	blocks, err := loadList(paths.BlockFile, "defaults/b.txt")
-	if err != nil {
-		return Config{}, fmt.Errorf("load block keywords: %w", err)
-	}
-	quality, err := loadList(paths.QualityFile, "defaults/w.txt")
-	if err != nil {
-		return Config{}, fmt.Errorf("load quality keywords: %w", err)
-	}
-	uploaders, err := loadList(paths.UploaderFile, "defaults/w-up.txt")
-	if err != nil {
-		return Config{}, fmt.Errorf("load uploader keywords: %w", err)
-	}
 	return Config{
-		Paths:             paths,
-		BlockKeywords:     blocks,
-		QualityKeywords:   quality,
-		WeightedUploaders: uploaders,
-		Migration:         migration,
+		Paths: paths, Migration: migration,
 	}, nil
 }
 
@@ -176,9 +151,6 @@ func Migrate(paths Paths, legacyDirs ...string) (MigrationResult, error) {
 			target:     paths.CookieFile,
 			mode:       0o600,
 		},
-		{name: "b.txt", legacyPath: func(dir string) string { return filepath.Join(dir, "b.txt") }, target: paths.BlockFile, mode: 0o644},
-		{name: "w.txt", legacyPath: func(dir string) string { return filepath.Join(dir, "w.txt") }, target: paths.QualityFile, mode: 0o644},
-		{name: "w-up.txt", legacyPath: func(dir string) string { return filepath.Join(dir, "w-up.txt") }, target: paths.UploaderFile, mode: 0o644},
 	}
 
 	result := MigrationResult{}
@@ -297,74 +269,21 @@ func defaultLegacyConfigDir() (string, error) {
 	}
 }
 
-func materializeEditableLists(paths Paths) error {
-	for _, item := range []struct {
-		target   string
-		embedded string
-	}{
-		{target: paths.BlockFile, embedded: "defaults/b.txt"},
-		{target: paths.QualityFile, embedded: "defaults/w.txt"},
-		{target: paths.UploaderFile, embedded: "defaults/w-up.txt"},
-	} {
-		data, err := os.ReadFile(item.target)
-		missing := errors.Is(err, fs.ErrNotExist)
-		if err != nil && !missing {
-			return fmt.Errorf("inspect editable keyword list %s: %w", item.target, err)
-		}
-		if !missing && !isKnownHeaderOnlyArtifact(data) {
-			continue
-		}
-		defaults, err := defaultLists.ReadFile(item.embedded)
-		if err != nil {
-			return fmt.Errorf("read embedded keyword list %s: %w", item.embedded, err)
-		}
-		if err := atomicWriteFile(item.target, defaults, 0o644); err != nil {
-			return fmt.Errorf("materialize editable keyword list %s: %w", item.target, err)
-		}
+func materializeDefaultProfile(paths Paths) error {
+	target := filepath.Join(paths.ProfilesDir, DefaultKeywordProfile+".toml")
+	if _, err := os.Stat(target); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("inspect default keyword profile: %w", err)
+	}
+	payload, err := defaultProfiles.ReadFile("defaults/default.toml")
+	if err != nil {
+		return fmt.Errorf("read embedded default keyword profile: %w", err)
+	}
+	if err := atomicWriteFile(target, payload, 0o644); err != nil {
+		return fmt.Errorf("materialize default keyword profile: %w", err)
 	}
 	return nil
-}
-
-func isKnownHeaderOnlyArtifact(data []byte) bool {
-	if len(parseKeywords(data)) != 0 {
-		return false
-	}
-	text := strings.TrimPrefix(string(data), "\uFEFF")
-	if !strings.Contains(text, "一行一个") {
-		return false
-	}
-	return strings.Contains(text, "视频关键词屏蔽列表") ||
-		strings.Contains(text, "视频关键词加权列表") ||
-		strings.Contains(text, "UP主用户名加权列表")
-}
-
-func loadList(externalPath, embeddedPath string) ([]string, error) {
-	data, err := os.ReadFile(externalPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = defaultLists.ReadFile(embeddedPath)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseKeywords(data), nil
-}
-
-func parseKeywords(data []byte) []string {
-	lines := strings.Split(strings.TrimPrefix(string(data), "\uFEFF"), "\n")
-	keywords := make([]string, 0, len(lines))
-	seen := make(map[string]struct{}, len(lines))
-	for _, line := range lines {
-		keyword := strings.TrimSpace(line)
-		if keyword == "" || strings.HasPrefix(keyword, "#") {
-			continue
-		}
-		if _, duplicate := seen[keyword]; duplicate {
-			continue
-		}
-		seen[keyword] = struct{}{}
-		keywords = append(keywords, keyword)
-	}
-	return keywords
 }
 
 func pathExists(path string) (bool, error) {
@@ -380,14 +299,17 @@ func pathExists(path string) (bool, error) {
 
 func uniqueNonEmptyPaths(paths []string) []string {
 	result := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
 		if strings.TrimSpace(path) == "" {
 			continue
 		}
 		clean := filepath.Clean(path)
-		if !slices.Contains(result, clean) {
-			result = append(result, clean)
+		if _, ok := seen[clean]; ok {
+			continue
 		}
+		seen[clean] = struct{}{}
+		result = append(result, clean)
 	}
 	return result
 }

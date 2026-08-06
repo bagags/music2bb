@@ -8,56 +8,67 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	catalogue "github.com/bagags/classical-catalogue-id-parser"
 	classicalmeta "github.com/bagags/music2bb-go/internal/classical"
+	"github.com/bagags/music2bb-go/internal/config"
 	"github.com/bagags/music2bb-go/internal/model"
 	"github.com/bagags/music2bb-go/internal/service"
 )
 
 const (
-	qualityKeywordScore = 15.0
-	weightedUPScore     = 30.0
-	verifiedUPScore     = 20.0
-	matchThreshold      = 20.0
-	officialMaximum     = 30.0
-	popularityMaximum   = 70.0
-	uploaderMaximum     = 50.0
+	matchThreshold    = 20.0
+	popularityMaximum = 70.0
 )
 
-var (
-	officialKeywords   = []string{"官方", "official", "Official", "OFFICIAL", "官方MV", "OfficialMV", "官方mv"}
-	officialUPPatterns = []string{"官方", "Official", "Music", "Records", "Entertainment", "音乐", "唱片", "工作室"}
-)
-
-// Options contains per-engine matcher configuration. Slices are cloned by New.
+// Options contains the per-engine lazy profile source.
 type Options struct {
-	BlockKeywords     []string
-	QualityKeywords   []string
-	WeightedUploaders []string
+	LoadProfile func(string) (string, error)
 }
 
-// Matcher is an immutable scorer with no global configuration.
+type weightedLiteral struct {
+	literal string
+	weight  float64
+}
+
+type profileSnapshot struct {
+	profile config.KeywordProfile
+	boost   []weightedLiteral
+	penalty []weightedLiteral
+}
+
+// Matcher is either a per-engine resolver or an immutable resolved scorer.
 type Matcher struct {
-	profile           service.MatchProfile
-	weights           service.MatchWeights
-	blockKeywords     []string
-	qualityKeywords   []string
-	weightedUploaders []string
+	mode     service.MatchMode
+	weights  service.MatchWeights
+	profile  *profileSnapshot
+	load     func(string) (string, error)
+	cacheMu  sync.Mutex
+	profiles map[string]*profileSnapshot
 }
 
-// New constructs an independent standard-profile matcher and configuration
-// factory.
+// New constructs an independent lazy profile resolver.
 func New(options Options) *Matcher {
 	weights, _ := normalizeWeights(standardWeights())
+	loader := options.LoadProfile
+	if loader == nil {
+		loader = func(name string) (string, error) {
+			canonical, err := config.CanonicalKeywordProfileName(name)
+			if err != nil {
+				return "", err
+			}
+			if canonical != config.DefaultKeywordProfile {
+				return "", fmt.Errorf("keyword profile %q does not exist", canonical)
+			}
+			return config.EmbeddedDefaultKeywordProfile()
+		}
+	}
 	return &Matcher{
-		profile:           service.MatchProfileStandard,
-		weights:           weights,
-		blockKeywords:     append([]string(nil), options.BlockKeywords...),
-		qualityKeywords:   append([]string(nil), options.QualityKeywords...),
-		weightedUploaders: append([]string(nil), options.WeightedUploaders...),
+		mode: service.MatchModeStandard, weights: weights, load: loader,
+		profiles: make(map[string]*profileSnapshot),
 	}
 }
 
@@ -67,14 +78,18 @@ func (m *Matcher) Weights() service.MatchWeights {
 }
 
 // ResolveMatchStrategy creates an immutable scorer for one match/search call.
-func (m *Matcher) ResolveMatchStrategy(profile service.MatchProfile, custom *service.MatchWeights) (service.MatchStrategy, error) {
+func (m *Matcher) ResolveMatchStrategy(mode service.MatchMode, profile service.KeywordProfile, custom *service.MatchWeights) (service.MatchStrategy, error) {
 	weights := standardWeights()
-	switch profile {
-	case service.MatchProfileStandard:
-	case service.MatchProfileClassical:
+	switch mode {
+	case service.MatchModeStandard:
+	case service.MatchModeClassical:
 		weights = classicalWeights()
 	default:
-		return nil, fmt.Errorf("unknown match profile %q", profile)
+		return nil, fmt.Errorf("unknown match mode %q", mode)
+	}
+	snapshot, err := m.resolveProfile(profile)
+	if err != nil {
+		return nil, err
 	}
 	if custom != nil {
 		weights = *custom
@@ -84,21 +99,65 @@ func (m *Matcher) ResolveMatchStrategy(profile service.MatchProfile, custom *ser
 		return nil, err
 	}
 	return &Matcher{
-		profile: profile, weights: normalized,
-		blockKeywords: m.blockKeywords, qualityKeywords: m.qualityKeywords, weightedUploaders: m.weightedUploaders,
+		mode: mode, weights: normalized, profile: snapshot,
 	}, nil
 }
 
+// ResolveKeywordProfile validates, compiles, and caches one immutable profile.
+func (m *Matcher) ResolveKeywordProfile(profile service.KeywordProfile) (service.KeywordProfileInfo, error) {
+	snapshot, err := m.resolveProfile(profile)
+	if err != nil {
+		return service.KeywordProfileInfo{}, err
+	}
+	return service.KeywordProfileInfo{Name: service.KeywordProfile(snapshot.profile.Name), SHA256: snapshot.profile.SHA256}, nil
+}
+
+func (m *Matcher) resolveProfile(profile service.KeywordProfile) (*profileSnapshot, error) {
+	canonical, err := config.CanonicalKeywordProfileName(string(profile))
+	if err != nil {
+		return nil, err
+	}
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if snapshot := m.profiles[canonical]; snapshot != nil {
+		return snapshot, nil
+	}
+	raw, err := m.load(canonical)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := config.ParseKeywordProfile(canonical, raw)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := &profileSnapshot{profile: parsed, boost: sortedWeightedLiterals(parsed.Boost), penalty: sortedWeightedLiterals(parsed.Penalty)}
+	m.profiles[canonical] = snapshot
+	return snapshot, nil
+}
+
+func sortedWeightedLiterals(values map[string]float64) []weightedLiteral {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]weightedLiteral, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, weightedLiteral{literal: key, weight: values[key]})
+	}
+	return result
+}
+
 func standardWeights() service.MatchWeights {
-	return service.MatchWeights{Title: 40, Artist: 25, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}
+	return service.MatchWeights{Title: 40, Artist: 25, Preference: 20, Popularity: 10, Uploader: 5}
 }
 
 func classicalWeights() service.MatchWeights {
-	return service.MatchWeights{Title: 55, Artist: 10, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}
+	return service.MatchWeights{Title: 55, Artist: 10, Preference: 20, Popularity: 10, Uploader: 5}
 }
 
 func normalizeWeights(weights service.MatchWeights) (service.MatchWeights, error) {
-	values := []*float64{&weights.Title, &weights.Artist, &weights.Quality, &weights.Official, &weights.Popularity, &weights.Uploader}
+	values := []*float64{&weights.Title, &weights.Artist, &weights.Preference, &weights.Popularity, &weights.Uploader}
 	var maximum float64
 	for _, value := range values {
 		if math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 {
@@ -122,7 +181,7 @@ func normalizeWeights(weights service.MatchWeights) (service.MatchWeights, error
 
 // ComputeTitleScore calculates song/title similarity on the 0-100 scale.
 func (m *Matcher) ComputeTitleScore(song model.Song, video model.Video) float64 {
-	if m.profile == service.MatchProfileClassical && catalogue.SharedReference(song.Name, video.Title) {
+	if m.mode == service.MatchModeClassical && catalogue.SharedReference(song.Name, video.Title) {
 		if classicalmeta.MovementCompatible(song.Name, video.Title) {
 			return 100
 		}
@@ -131,11 +190,6 @@ func (m *Matcher) ComputeTitleScore(song model.Song, video model.Video) float64 
 		return math.Min(similarityScore(song.Name, video.Title), 69)
 	}
 	return similarityScore(song.Name, video.Title)
-}
-
-// ComputeKeywordScore is retained as an internal compatibility alias.
-func (m *Matcher) ComputeKeywordScore(song model.Song, video model.Video) float64 {
-	return m.ComputeTitleScore(song, video)
 }
 
 // ComputeArtistScore returns the strongest match for any individual source
@@ -149,53 +203,33 @@ func (m *Matcher) ComputeArtistScore(song model.Song, video model.Video) float64
 	return best
 }
 
-// ComputeQualityScore adds 15 for every configured keyword present in the
-// title, description, or tags. Case-insensitive duplicates count once.
-func (m *Matcher) ComputeQualityScore(video *model.Video) float64 {
-	if video == nil {
-		return 0
-	}
-	text := strings.ToLower(video.Title + " " + video.Description + " " + strings.Join(video.Tags, " "))
+// ComputePreferenceScore applies every matching boost and penalty once and
+// clamps the resulting preference score to [-100, 100].
+func (m *Matcher) ComputePreferenceScore(video model.Video) float64 {
+	text := candidateText(video)
 	var score float64
-	seen := make(map[string]struct{}, len(m.qualityKeywords))
-	for _, keyword := range m.qualityKeywords {
-		keyword = strings.ToLower(strings.TrimSpace(keyword))
-		if keyword == "" {
+	for _, rule := range m.profile.boost {
+		if containsLiteral(text, rule.literal) {
+			score += rule.weight
+		}
+	}
+	for _, rule := range m.profile.penalty {
+		if containsLiteral(text, rule.literal) {
+			score -= rule.weight
+		}
+	}
+	for _, rule := range m.profile.profile.RegexRules {
+		if !rule.Regexp.MatchString(text) {
 			continue
 		}
-		if _, ok := seen[keyword]; ok {
-			continue
-		}
-		seen[keyword] = struct{}{}
-		if strings.Contains(text, keyword) {
-			score += qualityKeywordScore
-		}
-	}
-	score = math.Min(score, 100)
-	video.QualityScore = score
-	return score
-}
-
-// ComputeOfficialScore applies title/uploader and endpoint metadata signals.
-func (m *Matcher) ComputeOfficialScore(video model.Video) float64 {
-	text := strings.ToLower(video.Title + " " + video.Uploader)
-	var score float64
-	for _, keyword := range officialKeywords {
-		if strings.Contains(text, strings.ToLower(keyword)) {
-			score += 20
-			break
+		switch rule.Action {
+		case config.RuleBoost:
+			score += rule.Weight
+		case config.RulePenalty:
+			score -= rule.Weight
 		}
 	}
-	for _, pattern := range officialUPPatterns {
-		if strings.Contains(strings.ToLower(video.Uploader), strings.ToLower(pattern)) {
-			score += 15
-			break
-		}
-	}
-	if video.IsOfficial {
-		score = math.Max(score, 25)
-	}
-	return normalizeComponent(score, officialMaximum)
+	return math.Max(-100, math.Min(100, score))
 }
 
 // ComputePopularityScore applies logarithmic play/favorite signals and the
@@ -217,36 +251,78 @@ func (m *Matcher) ComputePopularityScore(video model.Video) float64 {
 	return normalizeComponent(score, popularityMaximum)
 }
 
-// ComputeUPScore adds exact, case-sensitive uploader and verification bonuses.
+// ComputeUPScore uses an exact configured override, otherwise the verification
+// fallback of 40 or 0.
 func (m *Matcher) ComputeUPScore(video model.Video) float64 {
-	var score float64
-	for _, uploader := range m.weightedUploaders {
-		if video.Uploader == uploader {
-			score += weightedUPScore
-			break
-		}
+	if score, ok := m.profile.profile.Uploader[video.Uploader]; ok {
+		return score
 	}
 	if video.IsVerified {
-		score += verifiedUPScore
+		return 40
 	}
-	return normalizeComponent(score, uploaderMaximum)
+	return 0
 }
 
 func normalizeComponent(score, maximum float64) float64 {
 	return math.Min(math.Max(score, 0), maximum) / maximum * 100
 }
 
-// IsBlocked reports whether title or description contains a configured block
-// keyword. Single-rune keywords require Unicode word boundaries.
+// IsBlocked reports whether any blacklist rule matches.
 func (m *Matcher) IsBlocked(video model.Video) bool {
-	text := strings.ToLower(video.Title + " " + video.Description)
-	for _, keyword := range m.blockKeywords {
-		lowerKeyword := strings.ToLower(keyword)
-		if utf8.RuneCountInString(keyword) == 1 {
-			if containsStandaloneRune(text, []rune(lowerKeyword)[0]) {
-				return true
+	return m.matchesAction(video, config.RuleBlacklist)
+}
+
+func (m *Matcher) isAllowed(video model.Video) bool {
+	if m.IsBlocked(video) {
+		return false
+	}
+	hasWhitelist := len(m.profile.profile.Whitelist) != 0
+	if !hasWhitelist {
+		for _, rule := range m.profile.profile.RegexRules {
+			if rule.Action == config.RuleWhitelist {
+				hasWhitelist = true
+				break
 			}
-		} else if strings.Contains(text, lowerKeyword) {
+		}
+	}
+	return !hasWhitelist || m.matchesAction(video, config.RuleWhitelist)
+
+}
+
+func (m *Matcher) matchesAction(video model.Video, action config.RuleAction) bool {
+	text := candidateText(video)
+	literals := m.profile.profile.Blacklist
+	if action == config.RuleWhitelist {
+		literals = m.profile.profile.Whitelist
+	}
+	for _, literal := range literals {
+		if containsLiteral(text, literal) {
+			return true
+		}
+	}
+	for _, rule := range m.profile.profile.RegexRules {
+		if rule.Action == action && rule.Regexp.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func candidateText(video model.Video) string {
+	return video.Title + " " + video.Description + " " + strings.Join(video.Tags, " ")
+}
+
+func containsLiteral(text, literal string) bool {
+	literalLength := utf8.RuneCountInString(literal)
+	if literalLength == 0 {
+		return false
+	}
+	textRunes := []rune(text)
+	for start := 0; start+literalLength <= len(textRunes); start++ {
+		if !strings.EqualFold(string(textRunes[start:start+literalLength]), literal) {
+			continue
+		}
+		if literalLength > 1 || isStandaloneRuneAt(textRunes, start) {
 			return true
 		}
 	}
@@ -263,19 +339,17 @@ func (m *Matcher) Match(song model.Song, videos []model.Video, topK int) []model
 	results := make([]model.MatchResult, 0, len(videos))
 	for index := range videos {
 		video := &videos[index]
-		if m.IsBlocked(*video) {
+		if !m.isAllowed(*video) {
 			continue
 		}
 		title := m.ComputeTitleScore(song, *video)
 		artist := m.ComputeArtistScore(song, *video)
-		quality := m.ComputeQualityScore(video)
-		official := m.ComputeOfficialScore(*video)
+		preference := m.ComputePreferenceScore(*video)
 		popularity := m.ComputePopularityScore(*video)
 		up := m.ComputeUPScore(*video)
 		total := title*m.weights.Title +
 			artist*m.weights.Artist +
-			quality*m.weights.Quality +
-			official*m.weights.Official +
+			preference*m.weights.Preference +
 			popularity*m.weights.Popularity +
 			up*m.weights.Uploader
 		results = append(results, model.MatchResult{
@@ -284,9 +358,7 @@ func (m *Matcher) Match(song model.Song, videos []model.Video, topK int) []model
 			Score:           total,
 			TitleScore:      title,
 			ArtistScore:     artist,
-			KeywordScore:    title,
-			QualityScore:    quality,
-			OfficialScore:   official,
+			PreferenceScore: preference,
 			PopularityScore: popularity,
 			UploaderScore:   up,
 			Matched:         title >= matchThreshold,
@@ -301,7 +373,7 @@ func (m *Matcher) Match(song model.Song, videos []model.Video, topK int) []model
 	return results
 }
 
-// QueryPhases returns profile-aware query expansion order. The service walks
+// QueryPhases returns mode-aware query expansion order. The service walks
 // the flattened queries page-width-first and re-scores after every response.
 func (m *Matcher) QueryPhases(song model.Song) []service.QueryPhase {
 	title := strings.TrimSpace(song.SearchKeyword())
@@ -315,7 +387,7 @@ func (m *Matcher) QueryPhases(song model.Song) []service.QueryPhase {
 		aliases = append(aliases, query)
 	}
 	ordered := make([]string, 0, 2+len(aliases))
-	if m.profile == service.MatchProfileClassical {
+	if m.mode == service.MatchModeClassical {
 		ordered = append(ordered, title, full)
 	} else {
 		ordered = append(ordered, full, title)
@@ -342,7 +414,7 @@ func (m *Matcher) Rank(song model.Song, videos []model.Video, topK int) []model.
 // Decide applies profile-specific early-selection and final thresholds.
 func (m *Matcher) Decide(_ model.Song, ranked []model.MatchResult, finalPhase bool) service.MatchDecision {
 	decision := service.MatchDecision{SelectedIndex: -1, Continue: !finalPhase}
-	if m.profile == service.MatchProfileStandard && !finalPhase {
+	if m.mode == service.MatchModeStandard && !finalPhase {
 		for index, candidate := range ranked {
 			if candidate.Matched && candidate.Video != nil && candidate.ArtistScore == 100 {
 				decision.SelectedIndex = index
@@ -351,7 +423,7 @@ func (m *Matcher) Decide(_ model.Song, ranked []model.MatchResult, finalPhase bo
 			}
 		}
 	}
-	if m.profile == service.MatchProfileClassical && meetsCandidateThreshold(ranked, 45) {
+	if m.mode == service.MatchModeClassical && meetsCandidateThreshold(ranked, 45) {
 		// Keep gathering candidates during adaptive search, but do not force an
 		// exact classical title into review solely because another recording has
 		// a close aggregate score. At the final decision point the complete title
@@ -368,7 +440,7 @@ func (m *Matcher) Decide(_ model.Song, ranked []model.MatchResult, finalPhase bo
 		}
 	}
 	if !finalPhase {
-		if m.profile == service.MatchProfileStandard {
+		if m.mode == service.MatchModeStandard {
 			decision.ReviewReason = model.ReviewArtistUnverified
 		}
 		return decision
@@ -378,7 +450,7 @@ func (m *Matcher) Decide(_ model.Song, ranked []model.MatchResult, finalPhase bo
 		return decision
 	}
 	minimumTotal := 35.0
-	if m.profile == service.MatchProfileClassical {
+	if m.mode == service.MatchModeClassical {
 		minimumTotal = 45
 	}
 	if !meetsCandidateThreshold(ranked, minimumTotal) {
@@ -462,10 +534,7 @@ func similarityScore(target, evidence string) float64 {
 }
 
 func effectiveTitleScore(result model.MatchResult) float64 {
-	if result.TitleScore != 0 || result.KeywordScore == 0 {
-		return result.TitleScore
-	}
-	return result.KeywordScore
+	return result.TitleScore
 }
 
 func wordSet(value string) map[string]struct{} {
@@ -498,19 +567,10 @@ func overlapCount(left, right map[string]struct{}) int {
 	return count
 }
 
-func containsStandaloneRune(text string, target rune) bool {
-	runes := []rune(text)
-	for index, current := range runes {
-		if current != target {
-			continue
-		}
-		leftBoundary := index == 0 || !isWordRune(runes[index-1])
-		rightBoundary := index == len(runes)-1 || !isWordRune(runes[index+1])
-		if leftBoundary && rightBoundary {
-			return true
-		}
-	}
-	return false
+func isStandaloneRuneAt(runes []rune, index int) bool {
+	leftBoundary := index == 0 || !isWordRune(runes[index-1])
+	rightBoundary := index == len(runes)-1 || !isWordRune(runes[index+1])
+	return leftBoundary && rightBoundary
 }
 
 func isWordRune(r rune) bool {

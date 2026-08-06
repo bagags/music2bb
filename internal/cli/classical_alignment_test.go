@@ -34,7 +34,7 @@ func TestAlignClassicalWorkSelectionsChoosesSharedCompleteVideo(t *testing.T) {
 		outcomes[index] = alignmentOutcome(song, selected, candidates)
 	}
 
-	changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfileClassical)
+	changed := alignClassicalWorkSelections(outcomes, music2bb.MatchModeClassical, music2bb.KeywordProfileDefault)
 	if !reflect.DeepEqual(changed, []int{0, 1, 2, 3}) {
 		t.Fatalf("changed indexes = %#v", changed)
 	}
@@ -61,7 +61,7 @@ func TestAlignClassicalWorkSelectionsPreservesManualMember(t *testing.T) {
 	outcomes[1].Video = &manualVideo
 	outcomes[1].ManualOverride = true
 
-	alignClassicalWorkSelections(outcomes, music2bb.MatchProfileClassical)
+	alignClassicalWorkSelections(outcomes, music2bb.MatchModeClassical, music2bb.KeywordProfileDefault)
 	if outcomes[1].Video.BVID != "BV-manual" || !outcomes[1].ManualOverride {
 		t.Fatalf("manual outcome was overwritten: %#v", outcomes[1])
 	}
@@ -80,7 +80,7 @@ func TestAlignClassicalWorkSelectionsPreservesExistingAgreement(t *testing.T) {
 		alternative := alignmentCandidate(song, alternativeVideo, 70, 80)
 		outcomes[index] = alignmentOutcome(song, current, []music2bb.MatchResult{alternative, current})
 	}
-	if changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfileClassical); len(changed) != 0 {
+	if changed := alignClassicalWorkSelections(outcomes, music2bb.MatchModeClassical, music2bb.KeywordProfileDefault); len(changed) != 0 {
 		t.Fatalf("already aligned work changed indexes %#v", changed)
 	}
 	for _, outcome := range outcomes {
@@ -93,7 +93,7 @@ func TestAlignClassicalWorkSelectionsPreservesExistingAgreement(t *testing.T) {
 func alignmentCandidate(song music2bb.Song, video music2bb.Video, score, popularity float64) music2bb.MatchResult {
 	copy := video
 	return music2bb.MatchResult{
-		Song: song, Video: &copy, Score: score, TitleScore: 100, KeywordScore: 100,
+		Song: song, Video: &copy, Score: score, TitleScore: 100,
 		PopularityScore: popularity, Matched: true,
 	}
 }

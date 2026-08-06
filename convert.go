@@ -34,7 +34,7 @@ func videoFromInternal(video model.Video) Video {
 		BVID: video.BVID, AID: video.AID, Title: video.Title, Uploader: video.Uploader,
 		Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount,
 		DanmakuCount: video.DanmakuCount, Description: video.Description,
-		Tags: append([]string(nil), video.Tags...), IsOfficial: video.IsOfficial, IsVerified: video.IsVerified,
+		Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified,
 	}
 }
 
@@ -43,7 +43,7 @@ func videoToInternal(video Video) model.Video {
 		BVID: video.BVID, AID: video.AID, Title: video.Title, Uploader: video.Uploader,
 		Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount,
 		DanmakuCount: video.DanmakuCount, Description: video.Description,
-		Tags: append([]string(nil), video.Tags...), IsOfficial: video.IsOfficial, IsVerified: video.IsVerified,
+		Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified,
 	}
 }
 
@@ -64,15 +64,10 @@ func videosToInternal(videos []Video) []model.Video {
 }
 
 func candidateFromInternal(match model.MatchResult) MatchResult {
-	titleScore := match.TitleScore
-	if titleScore == 0 && match.KeywordScore != 0 {
-		titleScore = match.KeywordScore
-	}
 	result := MatchResult{
 		Song: songFromInternal(match.Song), Score: match.Score,
-		TitleScore: titleScore, ArtistScore: match.ArtistScore,
-		KeywordScore: titleScore, QualityScore: match.QualityScore,
-		OfficialScore: match.OfficialScore, PopularityScore: match.PopularityScore,
+		TitleScore: match.TitleScore, ArtistScore: match.ArtistScore,
+		PreferenceScore: match.PreferenceScore, PopularityScore: match.PopularityScore,
 		UploaderScore: match.UploaderScore, Matched: match.Matched,
 		HasSelection: match.Video != nil, ManualOverride: match.ManualOverride,
 		ReviewReason: ReviewReason(match.ReviewReason),
@@ -85,15 +80,10 @@ func candidateFromInternal(match model.MatchResult) MatchResult {
 }
 
 func candidateToInternal(match MatchResult) model.MatchResult {
-	titleScore := match.TitleScore
-	if titleScore == 0 && match.KeywordScore != 0 {
-		titleScore = match.KeywordScore
-	}
 	result := model.MatchResult{
 		Song: songToInternal(match.Song), Score: match.Score,
-		TitleScore: titleScore, ArtistScore: match.ArtistScore,
-		KeywordScore: titleScore, QualityScore: match.QualityScore,
-		OfficialScore: match.OfficialScore, PopularityScore: match.PopularityScore,
+		TitleScore: match.TitleScore, ArtistScore: match.ArtistScore,
+		PreferenceScore: match.PreferenceScore, PopularityScore: match.PopularityScore,
 		UploaderScore: match.UploaderScore, Matched: match.Matched,
 		ManualOverride: match.ManualOverride, ReviewReason: model.ReviewReason(match.ReviewReason),
 	}

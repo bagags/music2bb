@@ -15,27 +15,29 @@ import (
 )
 
 type fakeBackend struct {
-	loginOpts   music2bb.LoginOptions
-	matchOpts   music2bb.MatchOptions
-	searchOpts  music2bb.CandidateSearchOptions
-	parseOpts   []music2bb.ParseOptions
-	parse       func(context.Context, string, music2bb.ParseOptions, music2bb.Observer) ([]music2bb.Song, error)
-	created     music2bb.CreateFavoriteRequest
-	match       []music2bb.MatchResult
-	matchFunc   func([]music2bb.Song, music2bb.MatchOptions) ([]music2bb.MatchResult, error)
-	matchCalls  int
-	addedTo     int64
-	addedBVIDs  [][]string
-	addCalls    int
-	addFunc     func(context.Context, int64, []music2bb.MatchResult, music2bb.Observer) (music2bb.AddResult, error)
-	loginErr    error
-	loginCalls  int
-	loginEvent  *music2bb.ProgressEvent
-	loginSeen   bool
-	logoutErr   error
-	logoutCalls int
-	searchFunc  func(music2bb.CandidateSearchOptions) ([]music2bb.MatchResult, error)
-	searchCalls int
+	loginOpts    music2bb.LoginOptions
+	matchOpts    music2bb.MatchOptions
+	searchOpts   music2bb.CandidateSearchOptions
+	parseOpts    []music2bb.ParseOptions
+	parse        func(context.Context, string, music2bb.ParseOptions, music2bb.Observer) ([]music2bb.Song, error)
+	created      music2bb.CreateFavoriteRequest
+	match        []music2bb.MatchResult
+	matchFunc    func([]music2bb.Song, music2bb.MatchOptions) ([]music2bb.MatchResult, error)
+	matchCalls   int
+	addedTo      int64
+	addedBVIDs   [][]string
+	addCalls     int
+	addFunc      func(context.Context, int64, []music2bb.MatchResult, music2bb.Observer) (music2bb.AddResult, error)
+	loginErr     error
+	loginCalls   int
+	loginEvent   *music2bb.ProgressEvent
+	loginSeen    bool
+	logoutErr    error
+	logoutCalls  int
+	searchFunc   func(music2bb.CandidateSearchOptions) ([]music2bb.MatchResult, error)
+	searchCalls  int
+	profileErr   error
+	profileCalls int
 }
 
 type persistentFakeBackend struct {
@@ -66,6 +68,17 @@ func (f *fakeBackend) LoginWithOptions(_ context.Context, opts music2bb.LoginOpt
 		observer.Observe(*f.loginEvent)
 	}
 	return music2bb.Account{ID: 1, Name: "tester"}, f.loginErr
+}
+
+func (f *fakeBackend) ResolveKeywordProfile(profile music2bb.KeywordProfile) (music2bb.KeywordProfile, string, error) {
+	f.profileCalls++
+	if f.profileErr != nil {
+		return "", "", f.profileErr
+	}
+	if profile == "" {
+		profile = music2bb.KeywordProfileDefault
+	}
+	return profile, "test-profile-sha256", nil
 }
 
 func (f *fakeBackend) Logout(context.Context) error {
@@ -205,12 +218,12 @@ func testApp(backend Backend) (*App, *bytes.Buffer, *bytes.Buffer) {
 func TestConvertInterspersedOptions(t *testing.T) {
 	backend := &fakeBackend{}
 	app, out, errOut := testApp(backend)
-	exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--search-pages", "2", "--top-k=5", "--workers", "3", "--match-profile", "classical", "--favorite", "target", "--yes", "--no-qr-login"})
+	exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--search-pages", "2", "--top-k=5", "--workers", "3", "--classical", "--profile", "custom", "--favorite", "target", "--yes", "--no-qr-login"})
 	if exit != ExitSuccess {
 		t.Fatalf("exit = %d, stderr=%s", exit, errOut.String())
 	}
 	if backend.matchOpts != (music2bb.MatchOptions{
-		SearchPages: 2, TopK: 5, Workers: 3, Profile: music2bb.MatchProfileClassical,
+		SearchPages: 2, TopK: 5, Workers: 3, Mode: music2bb.MatchModeClassical, Profile: "custom",
 		SearchIdentity: music2bb.SearchIdentityAnonymous, SearchBudget: 4,
 	}) {
 		t.Fatalf("match options = %#v", backend.matchOpts)
@@ -257,7 +270,7 @@ func TestFreshAndRefreshSearchHaveOrthogonalResumeSemantics(t *testing.T) {
 	}
 	backend := &persistentFakeBackend{fakeBackend: base, configDir: root, cacheDir: root + "/cache"}
 	songs := []music2bb.Song{{Name: "song", SourceID: "source:song"}}
-	options := convertOptions{searchPages: 3, topK: 5, workers: 2, matchProfile: "standard", searchIdentity: "auto", searchBudget: 4}
+	options := convertOptions{searchPages: 3, topK: 5, workers: 2, keywordProfile: "default", searchIdentity: "auto", searchBudget: 4}
 
 	first := newConversionSession(backend, nil, "https://example.test/list", options, music2bb.BrowserAuto)
 	if _, err := first.match(context.Background(), songs, nil); err != nil {
@@ -314,6 +327,7 @@ func TestSessionResumeMatchesOnlyIncompleteSongsAndRealignsOrder(t *testing.T) {
 	songC := music2bb.Song{Name: "C", SourceID: "source:c"}
 	videoA := music2bb.Video{BVID: "BVA", Title: "A"}
 	state := newConversionState(root, rawURL, time.Now)
+	state.setMatchFingerprint(matchFingerprint{Mode: music2bb.MatchModeStandard, Profile: music2bb.KeywordProfileDefault, SHA256: "test-profile-sha256"})
 	if err := state.saveOutcome(music2bb.MatchResult{Song: songA, Video: &videoA, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +348,7 @@ func TestSessionResumeMatchesOnlyIncompleteSongsAndRealignsOrder(t *testing.T) {
 		return outcomes, nil
 	}
 	backend := &persistentFakeBackend{fakeBackend: base, configDir: root, cacheDir: root + "/cache"}
-	options := convertOptions{searchPages: 3, topK: 5, workers: 2, matchProfile: "standard", searchIdentity: "auto", searchBudget: 4}
+	options := convertOptions{searchPages: 3, topK: 5, workers: 2, keywordProfile: "default", searchIdentity: "auto", searchBudget: 4}
 	session := newConversionSession(backend, nil, rawURL, options, music2bb.BrowserAuto)
 	outcomes, err := session.match(context.Background(), []music2bb.Song{songB, songA, songC}, nil)
 	if err != nil {
@@ -345,25 +359,25 @@ func TestSessionResumeMatchesOnlyIncompleteSongsAndRealignsOrder(t *testing.T) {
 	}
 }
 
-func TestConvertRejectsMatchProfileBeforeBackendWork(t *testing.T) {
-	backend := &fakeBackend{}
+func TestConvertRejectsInvalidKeywordProfileBeforeBackendWork(t *testing.T) {
+	backend := &fakeBackend{profileErr: &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "resolve keyword profile", Message: "invalid profile"}}
 	app, _, errOut := testApp(backend)
-	exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--match-profile", "romantic"})
-	if exit != ExitInvalidInput || backend.loginCalls != 0 {
-		t.Fatalf("exit=%d loginCalls=%d stderr=%q", exit, backend.loginCalls, errOut.String())
+	exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--profile", "broken"})
+	if exit != ExitInvalidInput || backend.loginCalls != 0 || len(backend.parseOpts) != 0 || backend.matchCalls != 0 {
+		t.Fatalf("exit=%d login=%d parse=%d match=%d stderr=%q", exit, backend.loginCalls, len(backend.parseOpts), backend.matchCalls, errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "standard 或 classical") {
+	if !strings.Contains(errOut.String(), "profile 无效") {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 }
 
-func TestConversionSessionPropagatesProfileToManualSearch(t *testing.T) {
+func TestConversionSessionPropagatesModeAndProfileToManualSearch(t *testing.T) {
 	backend := &fakeBackend{}
-	session := newConversionSession(backend, nil, "https://example.test/list", convertOptions{matchProfile: string(music2bb.MatchProfileClassical)}, music2bb.BrowserAuto)
+	session := newConversionSession(backend, nil, "https://example.test/list", convertOptions{classical: true, keywordProfile: "custom"}, music2bb.BrowserAuto)
 	if _, err := session.search(context.Background(), music2bb.Song{Name: "song"}, "query", nil); err != nil {
 		t.Fatal(err)
 	}
-	if backend.searchOpts != (music2bb.CandidateSearchOptions{Limit: 10, Profile: music2bb.MatchProfileClassical, SearchIdentity: music2bb.SearchIdentityAnonymous}) {
+	if backend.searchOpts != (music2bb.CandidateSearchOptions{Limit: 10, Mode: music2bb.MatchModeClassical, Profile: "custom", SearchIdentity: music2bb.SearchIdentityAnonymous}) {
 		t.Fatalf("search options = %#v", backend.searchOpts)
 	}
 }
@@ -385,7 +399,7 @@ func TestManualSearchLoginForwardsObserver(t *testing.T) {
 				}
 			}
 			session := newConversionSession(backend, nil, "url", convertOptions{
-				matchProfile: string(music2bb.MatchProfileStandard), searchIdentity: identity,
+				keywordProfile: "default", searchIdentity: identity,
 			}, music2bb.BrowserAuto)
 			var events []music2bb.ProgressEvent
 			observer := music2bb.ObserverFunc(func(event music2bb.ProgressEvent) { events = append(events, event) })
@@ -443,7 +457,7 @@ func TestSessionBlocksWritesAfterSessionRiskControl(t *testing.T) {
 		}
 	}
 	session := newConversionSession(backend, nil, "url", convertOptions{
-		matchProfile: string(music2bb.MatchProfileStandard), searchIdentity: "auto", searchPages: 3, topK: 5, workers: 2, searchBudget: 4,
+		keywordProfile: "default", searchIdentity: "auto", searchPages: 3, topK: 5, workers: 2, searchBudget: 4,
 	}, music2bb.BrowserAuto)
 	outcomes, err := session.match(context.Background(), []music2bb.Song{{Name: "song"}}, nil)
 	if riskReasonOf(err) != music2bb.RiskControlCode412 || len(outcomes) != 1 {
@@ -559,7 +573,7 @@ func TestVerboseSearchSummaryAndIdentitySwitchWarning(t *testing.T) {
 	}
 	backend := &persistentFakeBackend{fakeBackend: base, configDir: root, cacheDir: filepath.Join(root, "cache")}
 	session := newConversionSession(backend, nil, "url", convertOptions{
-		searchPages: 3, topK: 5, workers: 2, matchProfile: "standard", searchIdentity: "auto", searchBudget: 4, verbose: true,
+		searchPages: 3, topK: 5, workers: 2, keywordProfile: "default", searchIdentity: "auto", searchBudget: 4, verbose: true,
 	}, music2bb.BrowserAuto)
 	var messages []string
 	observer := music2bb.ObserverFunc(func(event music2bb.ProgressEvent) { messages = append(messages, event.Message) })
@@ -648,7 +662,7 @@ func TestOrdinarySearchFailureDoesNotTriggerLoginFallback(t *testing.T) {
 		return []music2bb.MatchResult{{Song: songs[0], NeedsReview: true, ReviewReason: music2bb.ReviewSearchFailed, SearchStatus: music2bb.SearchStatusFailed}},
 			&music2bb.BatchError{Category: music2bb.ErrorNetwork, Failures: []music2bb.ItemFailure{{Index: 0, Reason: "timeout"}}}
 	}
-	session := newConversionSession(backend, nil, "url", convertOptions{matchProfile: "standard", searchIdentity: "auto", searchPages: 3, topK: 5, workers: 2, searchBudget: 4}, music2bb.BrowserAuto)
+	session := newConversionSession(backend, nil, "url", convertOptions{keywordProfile: "default", searchIdentity: "auto", searchPages: 3, topK: 5, workers: 2, searchBudget: 4}, music2bb.BrowserAuto)
 	_, _ = session.match(context.Background(), []music2bb.Song{{Name: "song"}}, nil)
 	if backend.loginCalls != 0 {
 		t.Fatalf("ordinary failure triggered %d login call(s)", backend.loginCalls)
@@ -985,7 +999,7 @@ func TestConvertAutomaticallyReviewsUnsafeMatch(t *testing.T) {
 	video := music2bb.Video{BVID: "BV-review", Title: "same name", Uploader: "someone"}
 	backend := &fakeBackend{match: []music2bb.MatchResult{{
 		Song: music2bb.Song{Name: "same name"}, NeedsReview: true,
-		Candidates: []music2bb.MatchResult{{Video: &video, Score: 42, TitleScore: 88, ArtistScore: 77, KeywordScore: 88}},
+		Candidates: []music2bb.MatchResult{{Video: &video, Score: 42, TitleScore: 88, ArtistScore: 77}},
 	}}}
 	app, out, errOut := testApp(backend)
 	app.IO.Interactive = true
@@ -1017,7 +1031,7 @@ func TestClassicalPlainReviewConfirmsMergedVideoOnce(t *testing.T) {
 	app.IO.Interactive = true
 	app.IO.In = strings.NewReader("\n")
 	exit := app.Run(context.Background(), []string{
-		"convert", "https://example.test/classical", "--no-tui", "--match-profile", "classical",
+		"convert", "https://example.test/classical", "--no-tui", "--classical",
 		"--manual-review", "--favorite", "target", "--yes",
 	})
 	if exit != ExitSuccess {

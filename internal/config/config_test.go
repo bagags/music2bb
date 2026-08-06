@@ -3,165 +3,166 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestLoadUsesEmbeddedDefaults(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	cfg, err := Load(Options{Dir: dir, CacheDir: filepath.Join(dir, "cache"), SkipMigration: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantBlocks := []string{
-		"翻唱", "还原", "扒带", "扒谱", "乐谱", "五线谱", "简谱", "伴奏", "cover", "吉他", "自弹自唱",
-		"弹唱", "教程", "教学", "如何", "怎么", "卡拉OK", "KTV", "自制", "开车", "合唱", "填词", "录屏",
-		"手元", "剪辑", "翻填", "feat", "排行榜", "Top", "top", "收录", "合集", "联动",
-	}
-	wantQuality := []string{
-		"官方", "official", "MV", "mv", "无损", "flac", "Hi-Res", "HiRes", "4K", "1080p", "remaster", "重制",
-		"修复", "原版", "原唱", "录影棚", "试听", "PV", "pv", "OP", "op", "EP", "ep", "中文字幕", "中字",
-	}
-	wantUploaders := []string{"HOYO-MiX", "原神", "崩坏星穹铁道", "绝区零", "JLRS-jayfm", "JLRS-LeoFM"}
-	if !reflect.DeepEqual(cfg.BlockKeywords, wantBlocks) {
-		t.Errorf("embedded block keywords changed:\n got: %#v\nwant: %#v", cfg.BlockKeywords, wantBlocks)
-	}
-	if !reflect.DeepEqual(cfg.QualityKeywords, wantQuality) {
-		t.Errorf("embedded quality keywords changed:\n got: %#v\nwant: %#v", cfg.QualityKeywords, wantQuality)
-	}
-	if !reflect.DeepEqual(cfg.WeightedUploaders, wantUploaders) {
-		t.Errorf("embedded uploaders changed:\n got: %#v\nwant: %#v", cfg.WeightedUploaders, wantUploaders)
-	}
-	for _, path := range []string{cfg.BlockFile, cfg.QualityFile, cfg.UploaderFile} {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("editable default %s was not materialized: %v", path, err)
-		}
-	}
-}
-
-func TestExternalListsOverrideEmbeddedDefaults(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	writeTestFile(t, filepath.Join(dir, "b.txt"), "# intentionally empty\n", 0o644)
-	writeTestFile(t, filepath.Join(dir, "w.txt"), "custom\n# ignored\n", 0o644)
-	writeTestFile(t, filepath.Join(dir, "w-up.txt"), "Uploader\n", 0o644)
-
-	cfg, err := Load(Options{Dir: dir, CacheDir: filepath.Join(dir, "cache"), SkipMigration: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.BlockKeywords) != 0 {
-		t.Fatalf("empty external list did not override defaults: %#v", cfg.BlockKeywords)
-	}
-	if !reflect.DeepEqual(cfg.QualityKeywords, []string{"custom"}) {
-		t.Errorf("quality keywords = %#v", cfg.QualityKeywords)
-	}
-	if !reflect.DeepEqual(cfg.WeightedUploaders, []string{"Uploader"}) {
-		t.Errorf("weighted uploaders = %#v", cfg.WeightedUploaders)
-	}
-}
-
-func TestMigrateCopiesLegacyStateWithoutOverwriting(t *testing.T) {
+func TestLoadMaterializesDefaultProfileAndIgnoresLegacyTXT(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	working := filepath.Join(root, "working")
-	executable := filepath.Join(root, "executable")
 	destination := filepath.Join(root, "config")
-	writeTestFile(t, filepath.Join(working, ".cookies", "bilibili.json"), `[{"name":"bili_jct","value":"secret"}]`, 0o644)
-	writeTestFile(t, filepath.Join(working, "b.txt"), "working-block\n", 0o644)
-	writeTestFile(t, filepath.Join(executable, "b.txt"), "executable-block\n", 0o644)
-	writeTestFile(t, filepath.Join(executable, "w.txt"), "legacy-quality\n", 0o644)
-	writeTestFile(t, filepath.Join(executable, "w-up.txt"), "legacy-uploader\n", 0o644)
-	writeTestFile(t, filepath.Join(destination, "w.txt"), "user-quality\n", 0o644)
+	legacy := filepath.Join(root, "legacy")
+	for _, name := range []string{"b.txt", "w.txt", "w-up.txt"} {
+		writeTestFile(t, filepath.Join(destination, name), "local-"+name+"\n", 0o644)
+		writeTestFile(t, filepath.Join(legacy, name), "legacy-"+name+"\n", 0o644)
+	}
 
 	cfg, err := Load(Options{
-		Dir:           destination,
-		CacheDir:      filepath.Join(root, "cache"),
-		WorkingDir:    working,
-		ExecutableDir: executable,
+		Dir: destination, CacheDir: filepath.Join(root, "cache"),
+		WorkingDir: legacy, ExecutableDir: legacy,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(cfg.Migration.Copied, []string{"bilibili.json", "b.txt", "w-up.txt"}) {
-		t.Errorf("copied = %#v", cfg.Migration.Copied)
-	}
-	assertFileContent(t, cfg.BlockFile, "working-block\n")
-	assertFileContent(t, cfg.QualityFile, "user-quality\n")
-	assertFileContent(t, cfg.UploaderFile, "legacy-uploader\n")
-	assertFileContent(t, filepath.Join(working, "b.txt"), "working-block\n")
-	if info, err := os.Stat(cfg.CookieFile); err != nil {
+	raw, err := ReadKeywordProfile(cfg.Paths, DefaultKeywordProfile)
+	if err != nil {
 		t.Fatal(err)
-	} else if got := info.Mode().Perm(); got != 0o600 {
-		t.Errorf("cookie mode = %04o, want 0600", got)
 	}
-	if _, err := os.Stat(cfg.MigrationMarker); err != nil {
-		t.Errorf("migration marker missing: %v", err)
+	profile, err := ParseKeywordProfile(DefaultKeywordProfile, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Boost["官方"] != 15 || profile.Uploader["HOYO-MiX"] != 60 || len(profile.Whitelist) != 0 || len(profile.RegexRules) != 0 {
+		t.Fatalf("default profile = %#v", profile)
+	}
+	if _, duplicate := profile.Boost["mv"]; duplicate {
+		t.Fatal("case-equivalent default boost was retained")
+	}
+	if _, duplicate := findLiteralFold(profile.Blacklist, "top", "Top"); duplicate {
+		t.Fatal("case-equivalent default blacklist was retained")
+	}
+	for _, name := range []string{"b.txt", "w.txt", "w-up.txt"} {
+		assertFileContent(t, filepath.Join(destination, name), "local-"+name+"\n")
+	}
+	if len(cfg.Migration.Copied) != 0 {
+		t.Fatalf("legacy TXT files migrated: %#v", cfg.Migration.Copied)
 	}
 }
 
-func TestMigrationMarkerPreventsSubsequentImport(t *testing.T) {
+func TestLoadDoesNotOverwriteExistingDefaultProfile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := filepath.Join(root, "profiles", "default.toml")
+	custom := "version = 1\nwhitelist = []\nblacklist = []\nregex = []\n"
+	writeTestFile(t, target, custom, 0o644)
+	cfg, err := Load(Options{Dir: root, CacheDir: filepath.Join(root, "cache"), SkipMigration: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := ReadKeywordProfile(cfg.Paths, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw != custom {
+		t.Fatalf("existing default overwritten: %q", raw)
+	}
+	if _, err := os.Stat(filepath.Join(root, "profiles", "custom.toml")); !os.IsNotExist(err) {
+		t.Fatalf("custom profile was unexpectedly generated: %v", err)
+	}
+}
+
+func TestMigrateCopiesOnlyLegacyCookie(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	legacy := filepath.Join(root, "legacy")
 	destination := filepath.Join(root, "config")
-	writeTestFile(t, filepath.Join(legacy, "b.txt"), "first\n", 0o644)
-	options := Options{Dir: destination, CacheDir: filepath.Join(root, "cache"), WorkingDir: legacy, ExecutableDir: legacy}
-	first, err := Load(options)
+	writeTestFile(t, filepath.Join(legacy, ".cookies", "bilibili.json"), `[{"name":"bili_jct","value":"secret"}]`, 0o644)
+	writeTestFile(t, filepath.Join(legacy, "b.txt"), "ignored\n", 0o644)
+	cfg, err := Load(Options{Dir: destination, CacheDir: filepath.Join(root, "cache"), WorkingDir: legacy, ExecutableDir: legacy})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(first.BlockFile); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(legacy, "b.txt"), "second\n", 0o644)
-	second, err := Load(options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !second.Migration.AlreadyComplete {
-		t.Fatal("second load did not observe migration marker")
-	}
-	if _, err := os.Stat(second.BlockFile); err != nil {
-		t.Fatalf("editable defaults were not restored, stat error = %v", err)
-	}
-	if len(second.BlockKeywords) != 33 {
-		t.Errorf("missing external list should use embedded defaults, got %d entries", len(second.BlockKeywords))
-	}
-}
-
-func TestLoadMigratesOldAppConfigAndRepairsHeaderOnlyArtifact(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	legacy := filepath.Join(root, "kg2bb")
-	destination := filepath.Join(root, "music2bb")
-	writeTestFile(t, filepath.Join(legacy, "b.txt"), "# 视频关键词屏蔽列表\n# 匹配以下关键词的视频将被屏蔽\n# 一行一个，#开头的行会被忽略\n", 0o644)
-	writeTestFile(t, filepath.Join(legacy, "w.txt"), "legacy-quality\n", 0o644)
-
-	cfg, err := Load(Options{
-		Dir: destination, CacheDir: filepath.Join(root, "cache"), LegacyDir: legacy,
-		WorkingDir: filepath.Join(root, "working"), ExecutableDir: filepath.Join(root, "executable"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.BlockKeywords) != 33 || cfg.BlockKeywords[0] != "翻唱" {
-		t.Fatalf("header-only artifact was not repaired: %#v", cfg.BlockKeywords)
-	}
-	if !reflect.DeepEqual(cfg.QualityKeywords, []string{"legacy-quality"}) {
-		t.Fatalf("legacy override was not preserved: %#v", cfg.QualityKeywords)
-	}
-	if !reflect.DeepEqual(cfg.Migration.Copied, []string{"b.txt", "w.txt"}) {
+	if len(cfg.Migration.Copied) != 1 || cfg.Migration.Copied[0] != "bilibili.json" {
 		t.Fatalf("copied = %#v", cfg.Migration.Copied)
 	}
+	if _, err := os.Stat(filepath.Join(destination, "b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("legacy b.txt was migrated: %v", err)
+	}
 }
 
-func TestParseKeywordsHandlesBOMWhitespaceAndDuplicates(t *testing.T) {
+func TestParseKeywordProfileStrictSchemaAndWeights(t *testing.T) {
 	t.Parallel()
-	got := parseKeywords([]byte("\uFEFF alpha \r\n# comment\nalpha\n beta\n"))
-	if !reflect.DeepEqual(got, []string{"alpha", "beta"}) {
-		t.Fatalf("keywords = %#v", got)
+	valid := `
+version = 1
+whitelist = ["music"]
+blacklist = ["cover"]
+[boost]
+official = 15
+audio = 12.5
+[penalty]
+live = 20
+[uploader]
+Exact = 60
+[[regex]]
+pattern = '(?i)official\\s+audio'
+action = "boost"
+weight = 20
+[[regex]]
+pattern = '合集|排行榜'
+action = "blacklist"
+`
+	profile, err := ParseKeywordProfile("custom", valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Boost["official"] != 15 || profile.Boost["audio"] != 12.5 || profile.RegexRules[0].Weight != 20 {
+		t.Fatalf("numeric weights = %#v", profile)
+	}
+	if profile.SHA256 == "" || profile.Raw != valid {
+		t.Fatal("raw text digest was not retained")
+	}
+
+	tests := map[string]string{
+		"unknown top-level":    "version = 1\nunknown = true\n",
+		"unknown regex field":  "version = 1\n[[regex]]\npattern='x'\naction='blacklist'\nextra=1\n",
+		"wrong version":        "version = 2\n",
+		"zero weight":          "version = 1\n[boost]\nx = 0\n",
+		"negative weight":      "version = 1\n[boost]\nx = -1\n",
+		"large weight":         "version = 1\n[boost]\nx = 100.1\n",
+		"non-finite weight":    "version = 1\n[boost]\nx = nan\n",
+		"boost missing weight": "version = 1\n[[regex]]\npattern='x'\naction='boost'\n",
+		"blacklist has weight": "version = 1\n[[regex]]\npattern='x'\naction='blacklist'\nweight=1\n",
+		"unknown action":       "version = 1\n[[regex]]\npattern='x'\naction='drop'\n",
+		"missing pattern":      "version = 1\n[[regex]]\naction='whitelist'\n",
+		"invalid regex":        "version = 1\n[[regex]]\npattern='['\naction='whitelist'\n",
+	}
+	for name, raw := range tests {
+		name, raw := name, raw
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ParseKeywordProfile("test", raw); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+func TestCanonicalKeywordProfileName(t *testing.T) {
+	t.Parallel()
+	for _, invalid := range []string{
+		".", "..", "../x", `x\\y`, "x.toml", "two words", "x:bad", "trailing.", "CON",
+		" custom", "custom ", "\tcustom", "custom\n", "   ",
+		"COM¹", "com².profile", "CoM³.data", "LPT¹", "lpt².profile", "LpT³.data",
+	} {
+		if _, err := CanonicalKeywordProfileName(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+	if got, err := CanonicalKeywordProfileName("我的-profile_1"); err != nil || got != "我的-profile_1" {
+		t.Fatalf("canonical name = %q, %v", got, err)
+	}
+	if got, err := CanonicalKeywordProfileName(""); err != nil || got != DefaultKeywordProfile {
+		t.Fatalf("default name = %q, %v", got, err)
 	}
 }
 
@@ -172,24 +173,22 @@ func TestResolveExplicitPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths.CookieFile != filepath.Join(root, "state", "cookies", "bilibili.json") {
-		t.Errorf("cookie path = %q", paths.CookieFile)
+	if paths.ProfilesDir != filepath.Join(root, "state", "profiles") || paths.SearchCacheDir != filepath.Join(root, "cache", "search", "v1") {
+		t.Fatalf("paths = %#v", paths)
 	}
-	if paths.AnonymousCookieFile != filepath.Join(root, "state", "cookies", "bilibili-anonymous.json") {
-		t.Errorf("anonymous cookie path = %q", paths.AnonymousCookieFile)
+}
+
+func findLiteralFold(values []string, target, canonical string) (string, bool) {
+	seen := false
+	for _, value := range values {
+		if strings.EqualFold(value, target) {
+			if seen || value != canonical {
+				return value, true
+			}
+			seen = true
+		}
 	}
-	if paths.MigrationMarker != filepath.Join(root, "state", migrationMarkerName) {
-		t.Errorf("marker path = %q", paths.MigrationMarker)
-	}
-	if paths.SearchCacheDir != filepath.Join(root, "cache", "search", "v1") {
-		t.Errorf("search cache path = %q", paths.SearchCacheDir)
-	}
-	if paths.ConversionsDir != filepath.Join(root, "state", "conversions", "v1") {
-		t.Errorf("conversions path = %q", paths.ConversionsDir)
-	}
-	if paths.DecisionsDir != filepath.Join(root, "state", "decisions", "v1") {
-		t.Errorf("decisions path = %q", paths.DecisionsDir)
-	}
+	return "", false
 }
 
 func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {

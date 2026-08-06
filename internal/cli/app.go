@@ -15,6 +15,7 @@ import (
 )
 
 type Backend interface {
+	ResolveKeywordProfile(music2bb.KeywordProfile) (music2bb.KeywordProfile, string, error)
 	LoginWithOptions(context.Context, music2bb.LoginOptions, music2bb.Observer) (music2bb.Account, error)
 	Logout(context.Context) error
 	ParsePlaylistWithOptions(context.Context, string, music2bb.ParseOptions, music2bb.Observer) ([]music2bb.Song, error)

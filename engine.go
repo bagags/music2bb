@@ -3,6 +3,7 @@ package music2bb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bagags/music2bb-go/internal/bilibili"
@@ -62,13 +63,33 @@ func New(cfg Config, options ...Option) (*Engine, error) {
 			return nil, &Error{Category: ErrorInvalidInput, Operation: "resolve storage", Err: err}
 		}
 		loaded := config.Config{
-			Paths:             paths,
-			BlockKeywords:     append([]string(nil), stored.BlockKeywords...),
-			QualityKeywords:   append([]string(nil), stored.QualityKeywords...),
-			WeightedUploaders: append([]string(nil), stored.WeightedUploaders...),
+			Paths: paths, KeywordProfiles: cloneKeywordProfiles(stored.KeywordProfiles),
+		}
+		if loaded.KeywordProfiles == nil {
+			loaded.KeywordProfiles = make(map[string]string)
+		}
+		if _, ok := loaded.KeywordProfiles[config.DefaultKeywordProfile]; !ok {
+			defaultProfile, defaultErr := config.EmbeddedDefaultKeywordProfile()
+			if defaultErr != nil {
+				return nil, &Error{Category: ErrorInternal, Operation: "load default keyword profile", Err: defaultErr}
+			}
+			loaded.KeywordProfiles[config.DefaultKeywordProfile] = defaultProfile
 		}
 		wiringOptions.LoadedState = &loaded
 		wiringOptions.CookieStore = storageCookieAdapter{storage: resolved.storage}
+		wiringOptions.ProfileLoader = func(name string) (string, error) {
+			current, loadErr := resolved.storage.Load()
+			if loadErr != nil {
+				return "", loadErr
+			}
+			if raw, ok := current.KeywordProfiles[name]; ok {
+				return raw, nil
+			}
+			if name == config.DefaultKeywordProfile {
+				return config.EmbeddedDefaultKeywordProfile()
+			}
+			return "", fmt.Errorf("keyword profile %q does not exist", name)
+		}
 	}
 	components, err := wiring.New(wiringOptions)
 	if err != nil {
@@ -92,6 +113,17 @@ func New(cfg Config, options ...Option) (*Engine, error) {
 		parseDefaults: ParseOptions{BrowserPolicy: policy},
 		browser:       &BrowserManager{manager: components.Browser},
 	}, nil
+}
+
+func cloneKeywordProfiles(source map[string]string) map[string]string {
+	if source == nil {
+		return nil
+	}
+	result := make(map[string]string, len(source))
+	for name, raw := range source {
+		result[name] = raw
+	}
+	return result
 }
 
 func (e *Engine) Close() error {
@@ -154,7 +186,8 @@ func (e *Engine) Match(ctx context.Context, songs []Song, options MatchOptions, 
 		SearchPages:       options.SearchPages,
 		TopK:              options.TopK,
 		Workers:           options.Workers,
-		Profile:           service.MatchProfile(options.Profile),
+		Mode:              service.MatchMode(options.Mode),
+		Profile:           service.KeywordProfile(options.Profile),
 		Weights:           matchWeightsToInternal(options.Weights),
 		SearchIdentity:    service.SearchIdentity(options.SearchIdentity),
 		SearchBudget:      options.SearchBudget,
@@ -171,7 +204,7 @@ func (e *Engine) SearchCandidates(ctx context.Context, song Song, query string, 
 // profile or custom relative weights.
 func (e *Engine) SearchCandidatesWithOptions(ctx context.Context, song Song, query string, options CandidateSearchOptions) ([]MatchResult, error) {
 	results, err := e.service.SearchCandidatesWithOptions(ctx, songToInternal(song), query, service.CandidateSearchOptions{
-		Limit: options.Limit, Profile: service.MatchProfile(options.Profile), Weights: matchWeightsToInternal(options.Weights),
+		Limit: options.Limit, Mode: service.MatchMode(options.Mode), Profile: service.KeywordProfile(options.Profile), Weights: matchWeightsToInternal(options.Weights),
 		SearchIdentity: service.SearchIdentity(options.SearchIdentity), SearchCachePolicy: service.SearchCachePolicy(options.SearchCachePolicy),
 	})
 	return candidatesFromInternal(results), wrapError(err)
@@ -182,9 +215,19 @@ func matchWeightsToInternal(weights *MatchWeights) *service.MatchWeights {
 		return nil
 	}
 	return &service.MatchWeights{
-		Title: weights.Title, Artist: weights.Artist, Quality: weights.Quality,
-		Official: weights.Official, Popularity: weights.Popularity, Uploader: weights.Uploader,
+		Title: weights.Title, Artist: weights.Artist, Preference: weights.Preference,
+		Popularity: weights.Popularity, Uploader: weights.Uploader,
 	}
+}
+
+// ResolveKeywordProfile validates and caches one profile, returning its
+// canonical name and the SHA-256 of the original TOML text.
+func (e *Engine) ResolveKeywordProfile(profile KeywordProfile) (KeywordProfile, string, error) {
+	info, err := e.service.ResolveKeywordProfile(service.KeywordProfile(profile))
+	if err != nil {
+		return "", "", wrapError(err)
+	}
+	return KeywordProfile(info.Name), info.SHA256, nil
 }
 
 func (e *Engine) VideoDetail(ctx context.Context, bvid string) (Video, error) {

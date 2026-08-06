@@ -6,13 +6,18 @@ import (
 	"time"
 )
 
-// MatchProfile selects a built-in matching policy and weight preset.
-type MatchProfile string
+// MatchMode selects the standard or classical matching algorithm.
+type MatchMode string
 
 const (
-	MatchProfileStandard  MatchProfile = "standard"
-	MatchProfileClassical MatchProfile = "classical"
+	MatchModeStandard  MatchMode = "standard"
+	MatchModeClassical MatchMode = "classical"
 )
+
+// KeywordProfile identifies one complete TOML keyword preference file.
+type KeywordProfile string
+
+const KeywordProfileDefault KeywordProfile = "default"
 
 // MatchWeights controls the relative contribution of each normalized
 // matching component. Values may use any non-negative scale with at least one
@@ -20,20 +25,19 @@ const (
 type MatchWeights struct {
 	Title      float64
 	Artist     float64
-	Quality    float64
-	Official   float64
+	Preference float64
 	Popularity float64
 	Uploader   float64
 }
 
 // StandardMatchWeights returns the artist-oriented standard preset.
 func StandardMatchWeights() MatchWeights {
-	return MatchWeights{Title: 40, Artist: 25, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}
+	return MatchWeights{Title: 40, Artist: 25, Preference: 20, Popularity: 10, Uploader: 5}
 }
 
 // ClassicalMatchWeights returns the title-oriented classical preset.
 func ClassicalMatchWeights() MatchWeights {
-	return MatchWeights{Title: 55, Artist: 10, Quality: 10, Official: 10, Popularity: 10, Uploader: 5}
+	return MatchWeights{Title: 55, Artist: 10, Preference: 20, Popularity: 10, Uploader: 5}
 }
 
 type BrowserPolicy string
@@ -93,9 +97,11 @@ type MatchOptions struct {
 	TopK int
 	// Workers is the maximum number of songs matched concurrently.
 	Workers int
-	// Profile selects standard or classical query, scoring, and decision policy.
-	Profile MatchProfile
-	// Weights optionally replaces the profile's relative scoring weights.
+	// Mode selects standard or classical query and decision policy.
+	Mode MatchMode
+	// Profile selects one keyword preference TOML file; empty means default.
+	Profile KeywordProfile
+	// Weights optionally replaces the mode's relative scoring weights.
 	Weights *MatchWeights
 	// SearchIdentity selects isolated anonymous or logged-in search state.
 	SearchIdentity SearchIdentity
@@ -109,9 +115,11 @@ type MatchOptions struct {
 type CandidateSearchOptions struct {
 	// Limit is the number of ranked candidates returned.
 	Limit int
-	// Profile selects the scoring policy.
-	Profile MatchProfile
-	// Weights optionally replaces the profile's relative scoring weights.
+	// Mode selects standard or classical scoring policy.
+	Mode MatchMode
+	// Profile selects one keyword preference TOML file; empty means default.
+	Profile KeywordProfile
+	// Weights optionally replaces the mode's relative scoring weights.
 	Weights *MatchWeights
 	// SearchIdentity selects isolated anonymous or logged-in search state.
 	SearchIdentity SearchIdentity

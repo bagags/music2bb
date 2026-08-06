@@ -232,13 +232,11 @@ func (c *Client) searchUncached(ctx context.Context, query string, options Searc
 			continue
 		}
 		title := html.UnescapeString(htmlTagPattern.ReplaceAllString(item.Title, ""))
-		text := strings.ToLower(title + " " + item.Author)
 		videos = append(videos, model.Video{
 			BVID: item.BVID, AID: int64(item.AID), Title: title, Uploader: item.Author,
 			Duration: item.Duration, PlayCount: int64(item.Play), FavoriteCount: int64(item.Favorites),
 			DanmakuCount: int64(item.VideoReview), Description: item.Description,
 			Tags: splitTags(item.Tag), IsVerified: item.IsVerify || item.Owner.VerifyType > 0,
-			IsOfficial: strings.Contains(text, "官方") || strings.Contains(text, "official"),
 		})
 	}
 	return videos, nil
@@ -353,8 +351,6 @@ type videoDetailData struct {
 		Favorite flexibleInt64 `json:"favorite"`
 		Danmaku  flexibleInt64 `json:"danmaku"`
 	} `json:"stat"`
-	IsCooperation bool `json:"is_cooperation"`
-	IsSteinGate   bool `json:"is_stein_gate"`
 }
 
 func (c *Client) VideoDetail(ctx context.Context, bvid string) (model.Video, error) {
@@ -369,6 +365,5 @@ func (c *Client) VideoDetail(ctx context.Context, bvid string) (model.Video, err
 		BVID: data.BVID, AID: int64(data.AID), Title: data.Title, Uploader: data.Owner.Name,
 		Duration: formatDuration(int64(data.Duration)), Description: data.Desc,
 		PlayCount: int64(data.Stat.View), FavoriteCount: int64(data.Stat.Favorite), DanmakuCount: int64(data.Stat.Danmaku),
-		IsOfficial: data.IsCooperation || data.IsSteinGate,
 	}, nil
 }

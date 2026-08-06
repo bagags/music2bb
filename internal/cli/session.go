@@ -31,6 +31,8 @@ type conversionSession struct {
 	refreshErr   error
 	telemetryMu  sync.Mutex
 	telemetry    conversionTelemetry
+	fingerprint  matchFingerprint
+	profileMu    sync.Mutex
 }
 
 type conversionTelemetry struct {
@@ -47,6 +49,31 @@ func newConversionSession(backend Backend, browser BrowserManager, rawURL string
 		session.state = newConversionState(configDir, rawURL, time.Now)
 	}
 	return session
+}
+
+func (s *conversionSession) setMatchFingerprint(fingerprint matchFingerprint) {
+	s.profileMu.Lock()
+	defer s.profileMu.Unlock()
+	s.fingerprint = fingerprint
+	s.options.keywordProfile = string(fingerprint.Profile)
+	if s.state != nil {
+		s.state.setMatchFingerprint(fingerprint)
+	}
+}
+
+func (s *conversionSession) ensureMatchFingerprint() error {
+	s.profileMu.Lock()
+	if s.fingerprint.SHA256 != "" {
+		s.profileMu.Unlock()
+		return nil
+	}
+	s.profileMu.Unlock()
+	name, digest, err := s.backend.ResolveKeywordProfile(music2bb.KeywordProfile(s.options.keywordProfile))
+	if err != nil {
+		return err
+	}
+	s.setMatchFingerprint(matchFingerprint{Mode: s.options.matchMode(), Profile: name, SHA256: digest})
+	return nil
 }
 
 func shouldUseTUI(io IO, disabled bool) bool {
@@ -99,6 +126,9 @@ func (s *conversionSession) parse(ctx context.Context, observer music2bb.Observe
 }
 
 func (s *conversionSession) match(ctx context.Context, songs []music2bb.Song, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
+	if err := s.ensureMatchFingerprint(); err != nil {
+		return nil, err
+	}
 	s.telemetryMu.Lock()
 	s.telemetry = conversionTelemetry{}
 	s.telemetryMu.Unlock()
@@ -139,7 +169,7 @@ func (s *conversionSession) match(ctx context.Context, songs []music2bb.Song, ob
 	s.telemetry.budgetCapacity = len(pendingSongs) * normalizedSearchBudget(s.options.searchBudget)
 	s.telemetryMu.Unlock()
 	if len(pendingSongs) == 0 {
-		changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfile(s.options.matchProfile))
+		changed := alignClassicalWorkSelections(outcomes, s.options.matchMode(), music2bb.KeywordProfile(s.options.keywordProfile))
 		for _, index := range changed {
 			if saveErr := s.state.saveOutcome(outcomes[index]); saveErr != nil {
 				return outcomes, persistentStateError("save aligned conversion checkpoint", saveErr)
@@ -174,7 +204,7 @@ func (s *conversionSession) match(ctx context.Context, songs []music2bb.Song, ob
 			outcomes[index] = pendingOutcomes[position]
 		}
 	}
-	changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfile(s.options.matchProfile))
+	changed := alignClassicalWorkSelections(outcomes, s.options.matchMode(), music2bb.KeywordProfile(s.options.keywordProfile))
 	toSave := make(map[int]struct{}, len(pendingIndexes)+len(changed))
 	for _, index := range pendingIndexes {
 		toSave[index] = struct{}{}
@@ -218,7 +248,8 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 		SearchPages:       s.options.searchPages,
 		TopK:              s.options.topK,
 		Workers:           s.options.workers,
-		Profile:           music2bb.MatchProfile(s.options.matchProfile),
+		Mode:              s.options.matchMode(),
+		Profile:           music2bb.KeywordProfile(s.options.keywordProfile),
 		SearchIdentity:    identity,
 		SearchBudget:      s.options.searchBudget,
 		SearchCachePolicy: s.searchCachePolicy(),
@@ -286,6 +317,9 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 }
 
 func (s *conversionSession) search(ctx context.Context, song music2bb.Song, query string, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
+	if err := s.ensureMatchFingerprint(); err != nil {
+		return nil, err
+	}
 	if err := s.ensureSearchAllowed(); err != nil {
 		return nil, err
 	}
@@ -300,7 +334,7 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 		identity = music2bb.SearchIdentitySession
 	}
 	options := music2bb.CandidateSearchOptions{
-		Limit: 10, Profile: music2bb.MatchProfile(s.options.matchProfile), SearchIdentity: identity,
+		Limit: 10, Mode: s.options.matchMode(), Profile: music2bb.KeywordProfile(s.options.keywordProfile), SearchIdentity: identity,
 		SearchCachePolicy: s.searchCachePolicy(),
 	}
 	candidates, err := s.backend.SearchCandidatesWithOptions(ctx, song, query, options)

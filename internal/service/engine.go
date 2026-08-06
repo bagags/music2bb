@@ -94,7 +94,7 @@ func (e *Engine) Match(ctx context.Context, songs []model.Song, opts MatchOption
 	if len(songs) == 0 {
 		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "match", Message: "songs are required"}
 	}
-	strategy, err := e.resolveMatchStrategy("match", opts.Profile, opts.Weights)
+	strategy, err := e.resolveMatchStrategy("match", opts.Mode, opts.Profile, opts.Weights)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +360,7 @@ func (e *Engine) SearchCandidatesWithOptions(ctx context.Context, song model.Son
 	if strings.TrimSpace(query) == "" {
 		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "search", Message: "query is required"}
 	}
-	strategy, err := e.resolveMatchStrategy("search", options.Profile, options.Weights)
+	strategy, err := e.resolveMatchStrategy("search", options.Mode, options.Profile, options.Weights)
 	if err != nil {
 		return nil, err
 	}
@@ -418,24 +418,45 @@ func (e *Engine) ResetAnonymousIdentity(ctx context.Context) error {
 	return classifyContext("reset anonymous identity", ErrorInternal, resetter.ResetAnonymousIdentity(ctx))
 }
 
-func (e *Engine) resolveMatchStrategy(operation string, profile MatchProfile, weights *MatchWeights) (MatchStrategy, error) {
-	if profile == "" {
-		profile = MatchProfileStandard
+func (e *Engine) resolveMatchStrategy(operation string, mode MatchMode, profile KeywordProfile, weights *MatchWeights) (MatchStrategy, error) {
+	if mode == "" {
+		mode = MatchModeStandard
 	}
-	if profile != MatchProfileStandard && profile != MatchProfileClassical {
-		return nil, &OperationError{Category: ErrorInvalidInput, Operation: operation, Message: fmt.Sprintf("unknown match profile %q", profile)}
+	if mode != MatchModeStandard && mode != MatchModeClassical {
+		return nil, &OperationError{Category: ErrorInvalidInput, Operation: operation, Message: fmt.Sprintf("unknown match mode %q", mode)}
+	}
+	if profile == "" {
+		profile = KeywordProfileDefault
 	}
 	if resolver, ok := e.strategy.(MatchStrategyResolver); ok {
-		strategy, err := resolver.ResolveMatchStrategy(profile, weights)
+		strategy, err := resolver.ResolveMatchStrategy(mode, profile, weights)
 		if err != nil {
 			return nil, &OperationError{Category: ErrorInvalidInput, Operation: operation, Err: err}
 		}
 		return strategy, nil
 	}
-	if profile != MatchProfileStandard || weights != nil {
-		return nil, &OperationError{Category: ErrorInvalidInput, Operation: operation, Message: "match strategy does not support profiles or custom weights"}
+	if mode != MatchModeStandard || profile != KeywordProfileDefault || weights != nil {
+		return nil, &OperationError{Category: ErrorInvalidInput, Operation: operation, Message: "match strategy does not support modes, profiles, or custom weights"}
 	}
 	return e.strategy, nil
+}
+
+func (e *Engine) ResolveKeywordProfile(profile KeywordProfile) (KeywordProfileInfo, error) {
+	if profile == "" {
+		profile = KeywordProfileDefault
+	}
+	resolver, ok := e.strategy.(KeywordProfileResolver)
+	if !ok {
+		if profile == KeywordProfileDefault {
+			return KeywordProfileInfo{Name: profile}, nil
+		}
+		return KeywordProfileInfo{}, &OperationError{Category: ErrorInvalidInput, Operation: "resolve keyword profile", Message: "match strategy does not support keyword profiles"}
+	}
+	info, err := resolver.ResolveKeywordProfile(profile)
+	if err != nil {
+		return KeywordProfileInfo{}, &OperationError{Category: ErrorInvalidInput, Operation: "resolve keyword profile", Err: err}
+	}
+	return info, nil
 }
 
 func (e *Engine) VideoDetail(ctx context.Context, bvid string) (model.Video, error) {

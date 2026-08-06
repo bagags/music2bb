@@ -82,12 +82,14 @@ type fakeMatcher struct{}
 type resolvingMatcher struct {
 	fakeMatcher
 	resolves atomic.Int32
-	profile  MatchProfile
+	mode     MatchMode
+	profile  KeywordProfile
 	weights  MatchWeights
 }
 
-func (m *resolvingMatcher) ResolveMatchStrategy(profile MatchProfile, weights *MatchWeights) (MatchStrategy, error) {
+func (m *resolvingMatcher) ResolveMatchStrategy(mode MatchMode, profile KeywordProfile, weights *MatchWeights) (MatchStrategy, error) {
 	m.resolves.Add(1)
+	m.mode = mode
 	m.profile = profile
 	if weights != nil {
 		m.weights = *weights
@@ -107,7 +109,7 @@ func (fakeMatcher) Match(song model.Song, videos []model.Video, topK int) []mode
 	results := make([]model.MatchResult, 0, len(videos))
 	for index := range videos {
 		video := videos[index]
-		results = append(results, model.MatchResult{Song: song, Video: &video, Score: float64(len(videos) - index), KeywordScore: 100, Matched: true})
+		results = append(results, model.MatchResult{Song: song, Video: &video, Score: float64(len(videos) - index), TitleScore: 100, Matched: true})
 	}
 	if len(results) > topK {
 		results = results[:topK]
@@ -182,7 +184,7 @@ func (ambiguityStrategy) Rank(song model.Song, videos []model.Video, limit int) 
 	ranked := make([]model.MatchResult, 0, len(videos))
 	for index := range videos {
 		video := videos[index]
-		ranked = append(ranked, model.MatchResult{Song: song, Video: &video, Matched: true, KeywordScore: 100, Score: 40 - float64(index*4)})
+		ranked = append(ranked, model.MatchResult{Song: song, Video: &video, Matched: true, TitleScore: 100, Score: 40 - float64(index*4)})
 	}
 	if len(ranked) > limit {
 		ranked = ranked[:limit]
@@ -369,14 +371,14 @@ func TestMatchResolvesOneImmutableStrategyPerCall(t *testing.T) {
 	songs := []model.Song{{Name: "one", Artist: "artist"}, {Name: "two", Artist: "artist"}, {Name: "three", Artist: "artist"}}
 	weights := MatchWeights{Title: 2, Artist: 1}
 	if _, err := engine.Match(context.Background(), songs, MatchOptions{
-		Workers: 3, SearchPages: 1, Profile: MatchProfileClassical, Weights: &weights,
+		Workers: 3, SearchPages: 1, Mode: MatchModeClassical, Profile: "custom", Weights: &weights,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if resolver.resolves.Load() != 1 || resolver.profile != MatchProfileClassical || resolver.weights != weights {
-		t.Fatalf("resolver state = calls %d profile %q weights %#v", resolver.resolves.Load(), resolver.profile, resolver.weights)
+	if resolver.resolves.Load() != 1 || resolver.mode != MatchModeClassical || resolver.profile != "custom" || resolver.weights != weights {
+		t.Fatalf("resolver state = calls %d mode %q profile %q weights %#v", resolver.resolves.Load(), resolver.mode, resolver.profile, resolver.weights)
 	}
-	if _, err := engine.SearchCandidatesWithOptions(context.Background(), model.Song{Name: "song"}, "query", CandidateSearchOptions{Profile: MatchProfileStandard}); err != nil {
+	if _, err := engine.SearchCandidatesWithOptions(context.Background(), model.Song{Name: "song"}, "query", CandidateSearchOptions{Mode: MatchModeStandard}); err != nil {
 		t.Fatal(err)
 	}
 	if resolver.resolves.Load() != 2 {

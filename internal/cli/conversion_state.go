@@ -26,14 +26,21 @@ const (
 )
 
 type conversionCheckpoint struct {
-	Version    int                       `json:"version"`
-	PlaylistID string                    `json:"playlistID"`
-	SourceURL  string                    `json:"sourceURL"`
-	UpdatedAt  time.Time                 `json:"updatedAt"`
-	Songs      map[string]checkpointSong `json:"songs"`
+	Version          int                       `json:"version"`
+	PlaylistID       string                    `json:"playlistID"`
+	SourceURL        string                    `json:"sourceURL"`
+	UpdatedAt        time.Time                 `json:"updatedAt"`
+	MatchFingerprint *matchFingerprint         `json:"matchFingerprint,omitempty"`
+	Songs            map[string]checkpointSong `json:"songs"`
 	// Writes is additive to the v1 schema so checkpoints created before write
 	// recovery remain readable without migration.
 	Writes map[string]favoriteWriteReceipt `json:"writes,omitempty"`
+}
+
+type matchFingerprint struct {
+	Mode    music2bb.MatchMode      `json:"mode"`
+	Profile music2bb.KeywordProfile `json:"profile"`
+	SHA256  string                  `json:"sha256"`
 }
 
 type favoriteWriteReceipt struct {
@@ -72,6 +79,7 @@ type conversionState struct {
 	document       conversionCheckpoint
 	loaded         bool
 	loadErr        error
+	fingerprint    matchFingerprint
 }
 
 func newConversionState(configDir, rawURL string, now func() time.Time) *conversionState {
@@ -89,6 +97,15 @@ func newConversionState(configDir, rawURL string, now func() time.Time) *convers
 	}
 }
 
+func (s *conversionState) setMatchFingerprint(fingerprint matchFingerprint) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fingerprint = fingerprint
+}
+
 func (s *conversionState) restore(songs []music2bb.Song, fresh bool) (map[string]music2bb.MatchResult, error) {
 	if s == nil {
 		return nil, nil
@@ -96,6 +113,9 @@ func (s *conversionState) restore(songs []music2bb.Song, fresh bool) (map[string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadCheckpointLocked(); err != nil {
+		return nil, err
+	}
+	if err := s.applyMatchFingerprintLocked(); err != nil {
 		return nil, err
 	}
 	restored := make(map[string]music2bb.MatchResult)
@@ -129,7 +149,9 @@ func (s *conversionState) restore(songs []music2bb.Song, fresh bool) (map[string
 		restored[sourceID] = outcome
 	}
 	if fresh {
-		s.document = newCheckpointDocument(s.playlistID, s.rawURL)
+		writes := s.document.Writes
+		s.document = newCheckpointDocument(s.playlistID, s.rawURL, s.fingerprint)
+		s.document.Writes = writes
 	}
 	return restored, nil
 }
@@ -141,6 +163,9 @@ func (s *conversionState) saveOutcome(outcome music2bb.MatchResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadCheckpointLocked(); err != nil {
+		return err
+	}
+	if err := s.applyMatchFingerprintLocked(); err != nil {
 		return err
 	}
 	sourceID := stableSongID(outcome.Song)
@@ -292,7 +317,7 @@ func (s *conversionState) loadCheckpointLocked() error {
 	s.loaded = true
 	payload, err := os.ReadFile(s.checkpointPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		s.document = newCheckpointDocument(s.playlistID, s.rawURL)
+		s.document = newCheckpointDocument(s.playlistID, s.rawURL, s.fingerprint)
 		return nil
 	}
 	if err != nil {
@@ -343,6 +368,24 @@ func (s *conversionState) loadCheckpointLocked() error {
 	return nil
 }
 
+func (s *conversionState) applyMatchFingerprintLocked() error {
+	if s.fingerprint.SHA256 == "" {
+		return nil
+	}
+	if s.document.MatchFingerprint != nil && *s.document.MatchFingerprint == s.fingerprint {
+		return nil
+	}
+	for sourceID, entry := range s.document.Songs {
+		if !entry.ManualDecision {
+			delete(s.document.Songs, sourceID)
+		}
+	}
+	fingerprint := s.fingerprint
+	s.document.MatchFingerprint = &fingerprint
+	s.document.UpdatedAt = s.now().UTC()
+	return writeStateJSON(s.checkpointPath, s.document)
+}
+
 func (s *conversionState) loadDecisionLocked(sourceID string) (manualDecision, bool, error) {
 	path := s.decisionPath(sourceID)
 	payload, err := os.ReadFile(path)
@@ -371,11 +414,16 @@ func (s *conversionState) decisionPath(sourceID string) string {
 	return filepath.Join(s.decisionsDir, hex.EncodeToString(digest[:])+".json")
 }
 
-func newCheckpointDocument(playlistID, rawURL string) conversionCheckpoint {
-	return conversionCheckpoint{
+func newCheckpointDocument(playlistID, rawURL string, fingerprints ...matchFingerprint) conversionCheckpoint {
+	document := conversionCheckpoint{
 		Version: conversionStateVersion, PlaylistID: playlistID, SourceURL: rawURL,
 		Songs: make(map[string]checkpointSong), Writes: make(map[string]favoriteWriteReceipt),
 	}
+	if len(fingerprints) != 0 && fingerprints[0].SHA256 != "" {
+		fingerprint := fingerprints[0]
+		document.MatchFingerprint = &fingerprint
+	}
+	return document
 }
 
 func checkpointOutcomeReusable(outcome music2bb.MatchResult) bool {

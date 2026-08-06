@@ -59,9 +59,7 @@ type Video struct {
 	DanmakuCount  int64
 	Description   string
 	Tags          []string
-	IsOfficial    bool
 	IsVerified    bool
-	QualityScore  float64
 	AID           int64
 }
 
@@ -77,9 +75,7 @@ type MatchResult struct {
 	Score           float64
 	TitleScore      float64
 	ArtistScore     float64
-	KeywordScore    float64
-	QualityScore    float64
-	OfficialScore   float64
+	PreferenceScore float64
 	PopularityScore float64
 	UploaderScore   float64
 	Matched         bool

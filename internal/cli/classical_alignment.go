@@ -33,8 +33,8 @@ func (c *workConsensusCandidate) support() int { return len(c.byMember) }
 // alignClassicalWorkSelections replaces independent per-movement choices with
 // one well-supported whole-work video. It never overrides manual decisions.
 // Returned indexes identify outcomes whose persisted value must be refreshed.
-func alignClassicalWorkSelections(outcomes []music2bb.MatchResult, profile music2bb.MatchProfile) []int {
-	if profile != music2bb.MatchProfileClassical || len(outcomes) < 2 {
+func alignClassicalWorkSelections(outcomes []music2bb.MatchResult, mode music2bb.MatchMode, _ music2bb.KeywordProfile) []int {
+	if mode != music2bb.MatchModeClassical || len(outcomes) < 2 {
 		return nil
 	}
 	groups := make(map[string][]int)
@@ -233,10 +233,8 @@ func alignedOutcome(outcome, selected music2bb.MatchResult) music2bb.MatchResult
 	outcome.Video = &video
 	outcome.Score = selected.Score
 	outcome.TitleScore = selected.TitleScore
-	outcome.KeywordScore = selected.TitleScore
 	outcome.ArtistScore = selected.ArtistScore
-	outcome.QualityScore = selected.QualityScore
-	outcome.OfficialScore = selected.OfficialScore
+	outcome.PreferenceScore = selected.PreferenceScore
 	outcome.PopularityScore = selected.PopularityScore
 	outcome.UploaderScore = selected.UploaderScore
 	outcome.Matched = true

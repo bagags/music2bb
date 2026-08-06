@@ -106,7 +106,7 @@ func TestTUIClassicalGroupCanConfirmTogetherAndDetachOneMember(t *testing.T) {
 	defer cleanup()
 	shared := music2bb.Video{BVID: "BV-complete", Title: "Complete symphony", Uploader: "orchestra"}
 	alt := music2bb.Video{BVID: "BV-movement", Title: "Movement II", Uploader: "soloist"}
-	model.options.matchProfile = string(music2bb.MatchProfileClassical)
+	model.options.classical = true
 	model.options.manualReview = true
 	model.outcomes = []music2bb.MatchResult{
 		classicalGroupOutcome("Movement I", shared, 100, 55),
@@ -114,7 +114,7 @@ func TestTUIClassicalGroupCanConfirmTogetherAndDetachOneMember(t *testing.T) {
 		classicalGroupOutcome("Movement III", shared, 100, 57),
 	}
 	model.outcomes[1].Candidates = append(model.outcomes[1].Candidates, music2bb.MatchResult{
-		Video: &alt, Score: 54, TitleScore: 100, KeywordScore: 100,
+		Video: &alt, Score: 54, TitleScore: 100,
 	})
 	model.songs = []music2bb.Song{model.outcomes[0].Song, model.outcomes[1].Song, model.outcomes[2].Song}
 	model.processed = []bool{true, true, true}
@@ -691,7 +691,7 @@ func TestConvertHelpDocumentsTUIFallback(t *testing.T) {
 	if exit := app.Run(context.Background(), []string{"convert", "--help"}); exit != ExitSuccess {
 		t.Fatalf("exit = %d", exit)
 	}
-	if output := errOut.String(); !strings.Contains(output, "--no-tui") || !strings.Contains(output, "match-profile") || !strings.Contains(output, "全屏审核工作区") {
+	if output := errOut.String(); !strings.Contains(output, "--no-tui") || !strings.Contains(output, "profile") || !strings.Contains(output, "全屏审核工作区") {
 		t.Fatalf("help output = %q", output)
 	}
 }
@@ -783,10 +783,10 @@ func sampleOutcomes() []music2bb.MatchResult {
 	reviewVideo := music2bb.Video{BVID: "BV-review", Title: "Latin Song live recording with a deliberately long candidate title", Uploader: "Other", Duration: "04:11"}
 	altVideo := music2bb.Video{BVID: "BV-alt", Title: "Latin Song Alternative", Uploader: "Artist", Duration: "04:10"}
 	return []music2bb.MatchResult{
-		{Song: sampleSongs()[0], Video: &autoVideo, HasSelection: true, Matched: true, Score: 55, TitleScore: 100, ArtistScore: 100, KeywordScore: 100, Candidates: []music2bb.MatchResult{{Video: &autoVideo, Score: 55, TitleScore: 100, ArtistScore: 100, KeywordScore: 100}}},
+		{Song: sampleSongs()[0], Video: &autoVideo, HasSelection: true, Matched: true, Score: 55, TitleScore: 100, ArtistScore: 100, Candidates: []music2bb.MatchResult{{Video: &autoVideo, Score: 55, TitleScore: 100, ArtistScore: 100}}},
 		{Song: sampleSongs()[1], NeedsReview: true, ReviewReason: music2bb.ReviewAmbiguous, Candidates: []music2bb.MatchResult{
-			{Video: &reviewVideo, Score: 40, TitleScore: 100, ArtistScore: 25, KeywordScore: 100, QualityScore: 15, OfficialScore: 10, PopularityScore: 8},
-			{Video: &altVideo, Score: 37, TitleScore: 100, ArtistScore: 100, KeywordScore: 100, QualityScore: 5, OfficialScore: 5, PopularityScore: 4},
+			{Video: &reviewVideo, Score: 40, TitleScore: 100, ArtistScore: 25, PreferenceScore: 15, PopularityScore: 8},
+			{Video: &altVideo, Score: 37, TitleScore: 100, ArtistScore: 100, PreferenceScore: 5, PopularityScore: 4},
 		}},
 	}
 }

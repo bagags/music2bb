@@ -16,7 +16,8 @@ type convertOptions struct {
 	searchPages       int
 	topK              int
 	workers           int
-	matchProfile      string
+	classical         bool
+	keywordProfile    string
 	searchIdentity    string
 	searchBudget      int
 	favorite          string
@@ -41,13 +42,14 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 		set.PrintDefaults()
 	}
 	options := convertOptions{
-		searchPages: 3, topK: 5, workers: 2, matchProfile: string(music2bb.MatchProfileStandard),
+		searchPages: 3, topK: 5, workers: 2, keywordProfile: string(music2bb.KeywordProfileDefault),
 		searchIdentity: "auto", searchBudget: 4, browser: string(music2bb.BrowserAuto), qrLogin: true,
 	}
 	set.IntVar(&options.searchPages, "search-pages", options.searchPages, "每个自适应查询最多搜索页数")
 	set.IntVar(&options.topK, "top-k", options.topK, "保留候选数量（不增加请求）")
 	set.IntVar(&options.workers, "workers", options.workers, "并发匹配数量")
-	set.StringVar(&options.matchProfile, "match-profile", options.matchProfile, "standard|classical")
+	set.BoolVar(&options.classical, "classical", false, "使用古典作品导向匹配模式")
+	set.StringVar(&options.keywordProfile, "profile", options.keywordProfile, "关键词 profile 名称（不含 .toml）")
 	set.StringVar(&options.searchIdentity, "search-identity", options.searchIdentity, "auto|anonymous|session")
 	set.IntVar(&options.searchBudget, "search-budget", options.searchBudget, "每首歌曲最多远程搜索请求数")
 	set.StringVar(&options.favorite, "favorite", "", "收藏夹 ID 或完整名称")
@@ -66,7 +68,7 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	noQR := false
 	set.BoolVar(&noQR, "no-qr-login", false, "禁止扫码登录")
 	valueFlags := map[string]bool{
-		"--search-pages": true, "--top-k": true, "--workers": true, "--match-profile": true,
+		"--search-pages": true, "--top-k": true, "--workers": true, "--profile": true,
 		"--search-identity": true, "--search-budget": true, "--favorite": true, "--browser": true,
 		"--browser-executable": true, "--config-dir": true,
 	}
@@ -88,11 +90,6 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.IO.Err, "--browser 必须是 auto、never 或 always")
 		return ExitInvalidInput
 	}
-	profile := music2bb.MatchProfile(options.matchProfile)
-	if profile != music2bb.MatchProfileStandard && profile != music2bb.MatchProfileClassical {
-		fmt.Fprintln(a.IO.Err, "--match-profile 必须是 standard 或 classical")
-		return ExitInvalidInput
-	}
 	if options.searchIdentity != "auto" && options.searchIdentity != string(music2bb.SearchIdentityAnonymous) && options.searchIdentity != string(music2bb.SearchIdentitySession) {
 		fmt.Fprintln(a.IO.Err, "--search-identity 必须是 auto、anonymous 或 session")
 		return ExitInvalidInput
@@ -101,11 +98,18 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.IO.Err, "后端未配置")
 		return ExitInternal
 	}
+	canonicalProfile, profileSHA, err := a.Backend.ResolveKeywordProfile(music2bb.KeywordProfile(options.keywordProfile))
+	if err != nil {
+		fmt.Fprintf(a.IO.Err, "关键词 profile 无效: %v\n", err)
+		return exitFor(err)
+	}
+	options.keywordProfile = string(canonicalProfile)
 	if options.refreshSearch && a.IO.Interactive {
 		fmt.Fprintln(a.IO.Err, "警告：--refresh-search 会重置匿名设备状态并增加远程请求，可能提高触发平台风控的概率。")
 	}
 	rawURL := set.Arg(0)
 	session := newConversionSession(a.Backend, a.Browser, rawURL, options, policy)
+	session.setMatchFingerprint(matchFingerprint{Mode: options.matchMode(), Profile: canonicalProfile, SHA256: profileSHA})
 	if shouldUseTUI(a.IO, options.noTUI) {
 		code, initialized := a.runTUI(ctx, session)
 		if initialized {
@@ -156,7 +160,7 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 		needsReview := hasRequiredReviews(outcomes)
 		if options.manualReview || needsReview {
 			if !a.IO.Interactive {
-				a.printOrderedMatchSummary(outcomes, music2bb.MatchProfile(options.matchProfile))
+				a.printOrderedMatchSummary(outcomes, options.matchMode(), music2bb.KeywordProfile(options.keywordProfile))
 				fmt.Fprintln(a.IO.Err, "存在需要处理的歌曲；请在交互终端运行，或调整输入使所有歌曲可自动选择")
 				return ExitInvalidInput
 			} else {
@@ -164,7 +168,7 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 			}
 		}
 	}
-	a.printOrderedMatchSummary(outcomes, music2bb.MatchProfile(options.matchProfile))
+	a.printOrderedMatchSummary(outcomes, options.matchMode(), music2bb.KeywordProfile(options.keywordProfile))
 
 	matchedTracks, uniqueVideos := selectedOutcomeCounts(outcomes)
 	if matchedTracks == 0 {
@@ -303,7 +307,7 @@ func (a *App) manualMatch(ctx context.Context, session *conversionSession, song 
 }
 
 func (a *App) reviewMatches(ctx context.Context, session *conversionSession, outcomes []music2bb.MatchResult, reviewAll bool, observer music2bb.Observer) []music2bb.MatchResult {
-	units := buildMatchReviewUnits(outcomes, music2bb.MatchProfile(session.options.matchProfile))
+	units := buildMatchReviewUnits(outcomes, session.options.matchMode(), music2bb.KeywordProfile(session.options.keywordProfile))
 	for _, unit := range units {
 		if unit.grouped() {
 			if reviewAll {
@@ -416,8 +420,8 @@ func (a *App) reviewOneMatch(ctx context.Context, session *conversionSession, ou
 	}
 }
 
-func (a *App) printOrderedMatchSummary(outcomes []music2bb.MatchResult, profile music2bb.MatchProfile) {
-	units := buildMatchReviewUnits(outcomes, profile)
+func (a *App) printOrderedMatchSummary(outcomes []music2bb.MatchResult, mode music2bb.MatchMode, profile music2bb.KeywordProfile) {
+	units := buildMatchReviewUnits(outcomes, mode, profile)
 	for unitIndex, unit := range units {
 		if unit.grouped() {
 			first := outcomes[unit.Members[0]]
@@ -438,6 +442,13 @@ func (a *App) printOrderedMatchSummary(outcomes []music2bb.MatchResult, profile 
 			fmt.Fprintf(a.IO.Out, "[%d/%d] - %s（已跳过）\n", index+1, len(outcomes), outcome.Song.Name)
 		}
 	}
+}
+
+func (o convertOptions) matchMode() music2bb.MatchMode {
+	if o.classical {
+		return music2bb.MatchModeClassical
+	}
+	return music2bb.MatchModeStandard
 }
 
 func hasRequiredReviews(outcomes []music2bb.MatchResult) bool {

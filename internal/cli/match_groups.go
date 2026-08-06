@@ -17,11 +17,11 @@ type matchReviewUnit struct {
 
 func (u matchReviewUnit) grouped() bool { return len(u.Members) > 1 }
 
-func buildMatchReviewUnits(outcomes []music2bb.MatchResult, profile music2bb.MatchProfile) []matchReviewUnit {
+func buildMatchReviewUnits(outcomes []music2bb.MatchResult, mode music2bb.MatchMode, _ music2bb.KeywordProfile) []matchReviewUnit {
 	if len(outcomes) == 0 {
 		return nil
 	}
-	if profile != music2bb.MatchProfileClassical {
+	if mode != music2bb.MatchModeClassical {
 		return singletonReviewUnits(len(outcomes))
 	}
 
