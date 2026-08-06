@@ -56,7 +56,7 @@ consumers outside this module.
 | `internal/applemusic` | Browser-free Apple Music share-page identification and `serialized-server-data` playlist/album extraction |
 | `internal/bilibili` | Authentication, search, WBI signing, cookies, and favorite operations |
 | `internal/browser` | System-browser discovery, managed Chromium verification, lazy installation, and provider-neutral dynamic-page candidate extraction |
-| `internal/config` | State paths, embedded matcher defaults, and one-time legacy-state migration |
+| `internal/config` | State paths, strict keyword-profile TOML parsing, embedded `default.toml`, and one-time legacy cookie migration |
 | `internal/netx` | Shared HTTP retry, concurrency, and rate-limit behavior |
 
 Bilibili video search uses the public H5 aggregate endpoint for isolated
@@ -76,14 +76,18 @@ or site-client response types. Conversion at the public boundary is deliberate:
 it lets internal representations evolve without silently changing the reusable
 API. Slices and nested values returned by the engine are caller-owned.
 
-Matching depends on a strategy seam rather than a ranking-only interface. The
-configured matcher resolves one immutable scorer per match or candidate-search
-call, so concurrent calls can safely use standard, classical, or custom
-relative weights. A scorer supplies ordered query phases, ranks the deduplicated
-aggregate on six normalized components, and decides whether the service should
-stop or continue. Standard mode may stop after exact artist evidence; classical
-mode always aggregates the title-only fallback. Both apply profile-specific
-title, total-score, and runner-up thresholds. At the final classical decision,
+Matching depends on a strategy seam rather than a ranking-only interface. A
+mode is the matching algorithm (`standard` or `classical`): it controls query
+order, catalogue handling, five component weights, and automatic-selection
+thresholds. A keyword profile is a separate personal filtering and preference
+snapshot loaded from one complete TOML file. The configured matcher resolves
+one immutable scorer per match or candidate-search call, so concurrent calls
+can safely use different modes, profiles, or custom relative weights. A scorer
+supplies ordered query phases, ranks the deduplicated aggregate on title,
+artist, preference, popularity, and uploader components, and decides whether
+the service should stop or continue. Standard mode may stop after exact artist
+evidence; classical mode always aggregates the title-only fallback. Both apply
+mode-specific title, total-score, and runner-up thresholds. At the final classical decision,
 an exact 100-point title that meets the total threshold may select the highest
 aggregate candidate without the runner-up margin. Every unresolved outcome
 carries a public review reason.
@@ -91,7 +95,7 @@ carries a public review reason.
 The classical scorer also consults the dependency-free external
 [`classical-catalogue-id-parser`](https://github.com/bagags/classical-catalogue-id-parser)
 module. When the source song name and candidate title contain the same complete
-catalogue reference, the title component becomes 100 before the configured six
+catalogue reference, the title component becomes 100 before the configured five
 weights are applied. An explicit source/candidate movement conflict suppresses
 that boost and caps the candidate below the automatic title threshold. Standard
 scoring never invokes this behavior, and a catalogue mismatch leaves the
@@ -106,8 +110,8 @@ closes, and the controller waits for active backend work before returning.
 
 ## Search and recovery state
 
-Adaptive matching is page-width-first and profile-aware. The service rescores
-the aggregate after every page and stops at the profile decision threshold;
+Adaptive matching is page-width-first and mode-aware. The service rescores
+the aggregate after every page and stops at the mode decision threshold;
 retained candidate count does not control request count. Defaults are five
 candidates, two workers, two search requests per second with burst one, and a
 four-remote-request budget per song. Cache hits do not consume that budget.
@@ -116,17 +120,28 @@ specific matcher review reason.
 
 The Bilibili boundary caches unscored page snapshots under
 `CacheDir/search/v1/`, partitioned by an opaque anonymous fingerprint hash or
-session MID. This allows matcher and weight changes to rescore cached videos.
+session MID. This allows mode, profile, and weight changes to rescore cached videos.
 Positive pages expire after seven days, empty pages after one hour, and errors
 are not cached. Corrupt search entries are quarantined because they are
 rebuildable.
 
+Keyword profiles live under `ConfigDir/profiles/`. `default.toml` is atomically
+materialized only when missing; custom profiles are never generated. Each
+engine validates and compiles a profile on its first successful use, then keeps
+that immutable snapshot for the engine lifetime. Failed loads are not cached.
+Filesystem and injected `StoredState.KeywordProfiles` sources feed the same
+strict parser. The legacy `b.txt`, `w.txt`, and `w-up.txt` files are neither
+read nor migrated.
+
 The CLI boundary owns `ConfigDir/conversions/v1/` checkpoints and
 `ConfigDir/decisions/v1/` cross-playlist decisions. Songs align by stable source
 ID rather than position. Checkpoint and decision corruption is fatal and the
-original file is preserved. Version 1 is additive: write-receipt fields are
-optional, and no Phase 1-3 state operation overwrites or migrates the existing
-account-cookie file.
+original file is preserved. Every checkpoint records a matching fingerprint
+containing mode, canonical profile name, and the SHA-256 of the original TOML.
+A missing or changed fingerprint invalidates automatic outcomes while retaining
+manual decisions and favorite-write receipts. Version 1 remains additive:
+write-receipt and fingerprint fields are optional, and no state operation
+overwrites or migrates the existing account-cookie file.
 
 Before classical CLI review, songs sharing a catalogue identity and carrying
 split automatic selections use their retained candidates to choose a
@@ -258,13 +273,12 @@ error categories and CLI exit codes.
 
 ## Configuration ownership
 
-Matcher defaults are source-controlled in `internal/config/defaults` and
-embedded into the executable. Files named `b.txt`, `w.txt`, and `w-up.txt` in
-the user configuration directory are optional complete overrides.
-
-Root files with those names are treated only as legacy user state during the
-one-time migration. They are intentionally ignored by Git and are not project
-defaults.
+The complete `internal/config/defaults/default.toml` is source-controlled and
+embedded into the executable. It is atomically copied to
+`ConfigDir/profiles/default.toml` only when missing. Users own every file under
+that profile directory and create custom profiles manually; the CLI and GUI do
+not edit or manage them. Legacy `b.txt`, `w.txt`, and `w-up.txt` files are
+ignored in place and are not part of one-time migration.
 
 ## Test tiers
 

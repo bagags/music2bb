@@ -18,7 +18,7 @@
 - 保留酷狗直连 API、页面 JSON、分页、签名和歌曲清理优化
 - 解析用户提供的 Apple Music 公开分享歌单页面及其中的公开元数据，无需 Apple 账号登录
 - 匿名优先的 Bilibili 搜索、隔离的设备 Cookie/账号 Cookie、WBI 签名和按需扫码登录
-- 标题、歌手、音质、官方来源、热度和 UP 主六项归一化权重综合评分
+- 标题、歌手、个人偏好、热度和 UP 主五项权重综合评分
 - 默认 2 个 worker、2 requests/s、每曲 4 次远程请求预算，保持输入与结果顺序
 - 七天搜索缓存、歌单 checkpoint、跨歌单人工决定和幂等收藏夹写入恢复
 - 终端中自动启动覆盖登录、解析、匹配、审核、收藏夹、确认、写入和回执的全屏工作区
@@ -62,7 +62,7 @@ go build -trimpath -o music2bb ./cmd/music2bb
 
 项目现已包含位于 `gui` 的跨平台原生桌面 GUI。它基于 Gio 构建，不启动 Web 服务，也不依赖浏览器界面；歌单导入、Bilibili 匹配与审核、二维码登录、收藏夹写入、浏览器配置和状态管理均可在桌面程序中完成。
 
-GUI 与 CLI 使用同一套公开 Engine API。当前 GitHub Releases 仅发布 CLI，请从源码构建桌面 GUI：
+GUI 模块尚未迁移到本次破坏性的 mode/profile 公共 API，当前暂时不能构建；本次升级只保证 CLI 与根 Go 模块。以下命令将在 GUI 完成迁移后恢复可用：
 
 ```powershell
 cd gui
@@ -161,7 +161,8 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 | `--workers` | `2` | 并发匹配数量 |
 | `--search-identity` | `auto` | `auto` 匿名优先，或强制 `anonymous`/`session` |
 | `--search-budget` | `4` | 每首歌每次运行最多远程搜索请求数 |
-| `--match-profile` | `standard` | `standard`（歌手导向）或 `classical`（作品标题导向） |
+| `--classical` | `false` | 使用古典作品导向的匹配 mode；默认是 standard mode |
+| `--profile` | `default` | 选择 `profiles/<name>.toml` 关键词偏好文件，不含 `.toml` 后缀 |
 | `--favorite` | — | 收藏夹 ID 或完整名称 |
 | `--yes` | `false` | 跳过最终写入确认 |
 | `--browser` | `auto` | `auto`、`never` 或 `always` |
@@ -186,7 +187,7 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 
 搜索页面缓存在系统缓存目录的 `search/v1/`；正常结果有效七天，空结果有效一小时，错误不缓存。转换 checkpoint 位于配置目录的 `conversions/v1/`，跨歌单人工选择/跳过位于 `decisions/v1/` 且七天后硬过期。匿名设备状态单独保存在 `cookies/bilibili-anonymous.json`，账号 Cookie 仍只保存在 `cookies/bilibili.json`。
 
-每个成功搜索页、完成歌曲、人工决定和收藏夹逐项回执都会原子保存。恢复时按稳定来源歌曲 ID 对齐，因此歌单重排、增删不会使已有进度错位；同一 checkpoint 对同一目标收藏夹已成功写入的 BVID 不会重复提交。普通搜索缓存损坏时会隔离重建，checkpoint 或人工决定损坏则保留原文件并报错。
+每个成功搜索页、完成歌曲、人工决定和收藏夹逐项回执都会原子保存。恢复时按稳定来源歌曲 ID 对齐，因此歌单重排、增删不会使已有进度错位；同一 checkpoint 对同一目标收藏夹已成功写入的 BVID 不会重复提交。checkpoint 还记录 mode、profile 规范名和原始 TOML 的 SHA-256；任一项变化都会废弃旧自动匹配结果，但保留人工决定和收藏夹写入回执。没有指纹的旧 checkpoint 首次读取时也按不匹配处理。普通搜索缓存损坏时会隔离重建，checkpoint 或人工决定损坏则保留原文件并报错。
 
 ```bash
 music2bb cache status
@@ -200,9 +201,11 @@ music2bb cache clear --all
 
 ## 匹配配置与审核原因
 
-每个候选的标题、歌手、音质、官方来源、热度和 UP 主分量都在 0–100 范围内，再按当前配置计算加权平均。`standard` 是默认配置，权重依次为 40、25、10、10、10、5；它先执行包含歌手和已知别名的查询，标题匹配通过且歌手分为 100 时可以提前选择，否则继续聚合纯标题回退。最终选择要求标题分至少为 70、总分至少为 35，且比第二名领先至少 5 分。
+匹配 mode 决定查询顺序、古典目录解析、权重和自动选择阈值；关键词 profile 只决定个人过滤与偏好规则，两者相互独立。每个候选按标题、歌手、偏好、热度和 UP 主五个分量计算总分。`standard` 是默认 mode，权重依次为 40、25、20、10、5；它先执行包含歌手和已知别名的查询，标题匹配通过且歌手分为 100 时可以提前选择，否则继续聚合纯标题回退。最终选择要求标题分至少为 70、总分至少为 35，且比第二名领先至少 5 分。
 
-`classical` 使用 55、10、10、10、10、5，更强调作品标题并允许不同演奏者或录音。曲名与候选标题包含同一个完整古典作品目录编号（例如 `BWV 1007`、`Hob. XVI:52`），且候选没有明确指向另一个乐章时，标题分提升为 100；编号不同不会扣减原有相似度。明确冲突的单乐章候选仍会保留供人工选择，但标题分被限制在自动选择门槛以下。它始终执行并聚合纯标题回退，不因歌手证据提前结束；最终标题分下限仍为 70，总分下限提高为 45。一般候选仍须领先第二名 5 分，但最终搜索阶段的标题 100 分候选会直接按总分选择最高项。标题不足 100 的相近录音仍以 `ambiguous` 进入审核。可通过 `--match-profile classical` 为一次转换启用，不做自动识别或持久化默认。内置目录符号表的来源、版本和解析规则见 [`docs/classical-catalogues.md`](docs/classical-catalogues.md)。
+`classical` mode 使用 55、10、20、10、5，更强调作品标题并允许不同演奏者或录音。曲名与候选标题包含同一个完整古典作品目录编号（例如 `BWV 1007`、`Hob. XVI:52`），且候选没有明确指向另一个乐章时，标题分提升为 100；编号不同不会扣减原有相似度。明确冲突的单乐章候选仍会保留供人工选择，但标题分被限制在自动选择门槛以下。它始终执行并聚合纯标题回退，不因歌手证据提前结束；最终标题分下限仍为 70，总分下限提高为 45。一般候选仍须领先第二名 5 分，但最终搜索阶段的标题 100 分候选会直接按总分选择最高项。标题不足 100 的相近录音仍以 `ambiguous` 进入审核。可通过 `--classical` 为一次转换启用，不做自动识别或持久化默认。内置目录符号表的来源、版本和解析规则见 [`docs/classical-catalogues.md`](docs/classical-catalogues.md)。
+
+关键词 profile 位于配置目录的 `profiles/`。首次运行只会原子生成 `default.toml`；自定义 profile 由用户手工创建并通过 `--profile <name>` 选择，profile 之间不继承。完整 schema、过滤优先级、正则规则和评分公式见 [`docs/keyword-profiles.md`](docs/keyword-profiles.md)。
 
 在 classical CLI 审核前，同一目录编号但自动结果发生分裂的乐章会先进行作品级对齐；已经一致的作品保持原选择。程序从各乐章保留的候选中寻找至少被两个乐章独立搜到的完整作品视频，优先选择覆盖更多乐章、时长更接近源乐章总时长且平均分更高的候选，再把它应用到该作品的自动结果；人工选择不会被覆盖。随后，至少两首曲目若选择了同一 BVID，且每首标题分均为 100、总分均达到 45，会合并为一个视频组。默认全屏界面可进入组内单独改选；文本界面使用 `--manual-review` 时可一次确认整组或展开逐首调整。匹配汇总同时显示曲目数和唯一视频数，收藏夹写入仍按 BVID 去重。
 
@@ -240,15 +243,14 @@ music2bb browser clear
 
 首次托管浏览器回退后，解压文件位于系统缓存目录，不在配置目录或发布包中。Linux 使用 `$XDG_CACHE_HOME/music2bb/browser`，未设置时通常为 `~/.cache/music2bb/browser`。托管下载约 170–345 MB，解压后需要更多空间。
 
-可选覆盖文件：
+关键词配置目录：
 
 | 文件 | 作用 |
 |---|---|
-| `b.txt` | 屏蔽关键词 |
-| `w.txt` | 标题、简介和标签加权关键词 |
-| `w-up.txt` | 精确匹配的 UP 主加权列表 |
+| `profiles/default.toml` | 首次运行自动生成的默认完整 profile |
+| `profiles/<name>.toml` | 用户手工创建的独立自定义 profile |
 
-程序内置默认列表。配置目录中的同名文件会覆盖内置值。首次运行会识别工作目录或可执行文件目录中的旧 `.cookies/bilibili.json`、`b.txt`、`w.txt` 和 `w-up.txt`，以原子写入方式复制到新目录；不会修改或删除旧文件。Cookie 文件使用仅所有者可读写权限。
+旧 `b.txt`、`w.txt` 和 `w-up.txt` 已完全失效：程序不会读取、迁移或删除它们。旧 `.cookies/bilibili.json` 仍可在首次迁移时原子复制到新 Cookie 目录；不会修改或删除旧文件。Cookie 文件使用仅所有者可读写权限。
 
 新增状态使用附加式版本化 schema，不覆盖或迁移现有账号 Cookie：搜索页位于缓存目录的 `search/v1/`，转换 checkpoint 位于配置目录的 `conversions/v1/`，人工决定位于 `decisions/v1/`，匿名设备 Cookie 单独位于 `cookies/bilibili-anonymous.json`。损坏的搜索缓存会隔离后重建；损坏的 checkpoint 或人工决定会报错并保留原文件。
 
@@ -267,14 +269,15 @@ defer engine.Close()
 
 songs, err := engine.ParsePlaylist(ctx, playlistURL, observer)
 
-custom := music2bb.MatchWeights{Title: 6, Artist: 2, Quality: 1, Official: 1}
+custom := music2bb.MatchWeights{Title: 6, Artist: 2, Preference: 2, Popularity: 1}
 matches, err := engine.Match(ctx, songs, music2bb.MatchOptions{
-    Profile: music2bb.MatchProfileClassical,
+    Mode: music2bb.MatchModeClassical,
+    Profile: "my-preferences",
     Weights: &custom, // 相对值会被复制并按正数总和归一化
 }, observer)
 ```
 
-模块根包 `music2bb` 暴露上下文感知的登录、解析、匹配、搜索、收藏夹和浏览器操作，以及序列化观察者、类型化错误、审核原因、搜索身份/状态、可注入 `SearchCache` 和测试依赖注入。`StandardMatchWeights`、`ClassicalMatchWeights` 返回内置预设；`SearchCandidatesWithOptions` 让手动搜索沿用同一配置。`EventSong.Outcome` 包含完整匹配状态，`EventVideo.WriteReceipt` 可用于逐项持久化收藏夹写入。自定义权重接受任意非负有限相对值，但至少一项必须为正；无效配置会在远端请求前返回 `ErrorInvalidInput`。非公开站点协议保留在 `internal` 包中。项目的包职责和依赖方向见 [`docs/architecture.md`](docs/architecture.md)。
+模块根包 `music2bb` 暴露上下文感知的登录、解析、匹配、搜索、收藏夹和浏览器操作，以及序列化观察者、类型化错误、审核原因、搜索身份/状态、可注入 `SearchCache` 和测试依赖注入。`StandardMatchWeights`、`ClassicalMatchWeights` 返回内置 mode 预设；`ResolveKeywordProfile` 返回规范名称和原始 TOML 的 SHA-256；`SearchCandidatesWithOptions` 让手动搜索沿用同一 mode/profile。`EventSong.Outcome` 包含完整匹配状态，`EventVideo.WriteReceipt` 可用于逐项持久化收藏夹写入。自定义权重接受任意非负有限相对值，但至少一项必须为正；无效 mode、profile 或权重会在远端请求前返回 `ErrorInvalidInput`。非公开站点协议保留在 `internal` 包中。项目的包职责和依赖方向见 [`docs/architecture.md`](docs/architecture.md)。
 
 ## 测试
 

@@ -15,14 +15,14 @@ grammar, and normalization rules.
 
 ## Matcher behavior
 
-Only the `classical` profile consults the catalogue parser. A shared reference
-sets the candidate's title component to 100 before the existing six configured
+Only the `classical` mode consults the catalogue parser. A shared reference
+sets the candidate's title component to 100 before the five configured
 weights are applied unless the source and candidate explicitly name different
 movements. A conflicting single-movement candidate remains visible but is
 capped below the automatic title threshold. A different reference does not
 reduce or otherwise change the ordinary similarity score. The `standard`
-profile, query phases, custom weights, `KeywordScore` compatibility alias,
-total thresholds, and ambiguity rules are unchanged.
+mode, query phases, custom weights, total thresholds, and ambiguity rules are
+unchanged. Keyword profiles are independent of this catalogue behavior.
 
 ## Parser compatibility
 
