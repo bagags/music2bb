@@ -352,6 +352,18 @@ func TestClassicalCatalogueReferenceBoostResolvesAliases(t *testing.T) {
 	}
 }
 
+func TestClassicalCatalogueReferenceBoostHandlesMovementSeparator(t *testing.T) {
+	t.Parallel()
+	classical := resolvedMatcher(t, New(Options{}), service.MatchProfileClassical, nil)
+	song := model.Song{Name: "Symphony No. 39 in E-Flat Major, K. 543: IV. Finale. Allegro"}
+	video := model.Video{BVID: "movement", Title: "Mozart: Symphony No. 39 in E flat major, KV 543"}
+
+	result := classical.Match(song, []model.Video{video}, 1)[0]
+	if result.TitleScore != 100 {
+		t.Fatalf("classical movement title score = %v, want 100", result.TitleScore)
+	}
+}
+
 func TestClassicalCatalogueBoostUsesAnySharedReferenceAndCustomWeights(t *testing.T) {
 	t.Parallel()
 	weights := service.MatchWeights{Title: 7}

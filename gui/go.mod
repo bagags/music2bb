@@ -10,7 +10,7 @@ require (
 
 require (
 	gioui.org/shader v1.0.8 // indirect
-	github.com/bagags/classical-catalogue-id-parser v0.2.0 // indirect
+	github.com/bagags/classical-catalogue-id-parser v0.2.1 // indirect
 	github.com/go-rod/rod v0.116.2 // indirect
 	github.com/go-text/typesetting v0.3.4 // indirect
 	github.com/ysmood/fetchup v0.2.3 // indirect
