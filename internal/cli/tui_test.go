@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,48 @@ func TestTUIReviewKeyBindingsAndOverride(t *testing.T) {
 	model = pressTUI(t, model, "?")
 	if model.overlay != overlayHelp || !strings.Contains(model.render(), "快捷键") {
 		t.Fatal("help overlay did not open")
+	}
+}
+
+func TestTUIClassicalGroupCanConfirmTogetherAndDetachOneMember(t *testing.T) {
+	model, cleanup := testTUIModel(t)
+	defer cleanup()
+	shared := music2bb.Video{BVID: "BV-complete", Title: "Complete symphony", Uploader: "orchestra"}
+	alt := music2bb.Video{BVID: "BV-movement", Title: "Movement II", Uploader: "soloist"}
+	model.options.matchProfile = string(music2bb.MatchProfileClassical)
+	model.options.manualReview = true
+	model.outcomes = []music2bb.MatchResult{
+		classicalGroupOutcome("Movement I", shared, 100, 55),
+		classicalGroupOutcome("Movement II", shared, 100, 56),
+		classicalGroupOutcome("Movement III", shared, 100, 57),
+	}
+	model.outcomes[1].Candidates = append(model.outcomes[1].Candidates, music2bb.MatchResult{
+		Video: &alt, Score: 54, TitleScore: 100, KeywordScore: 100,
+	})
+	model.songs = []music2bb.Song{model.outcomes[0].Song, model.outcomes[1].Song, model.outcomes[2].Song}
+	model.processed = []bool{true, true, true}
+	model.confirmed = make([]bool, 3)
+	model.skipped = make([]bool, 3)
+	model.phase = phaseReview
+	model.rebuildReviewUnits(0)
+	if len(model.reviewUnits) != 1 || !model.reviewUnits[0].grouped() || !strings.Contains(model.renderDetails(80, 20), "合并视频组 · 3 首曲目") {
+		t.Fatalf("initial grouped review = %#v\n%s", model.reviewUnits, model.renderDetails(80, 20))
+	}
+
+	confirmed := pressTUI(t, model, "enter")
+	if confirmed.unresolvedCount() != 0 || !confirmed.confirmed[0] || !confirmed.confirmed[1] || !confirmed.confirmed[2] {
+		t.Fatalf("group confirmation = confirmed %#v unresolved %d", confirmed.confirmed, confirmed.unresolvedCount())
+	}
+
+	model = pressTUI(t, model, "e")
+	model = pressTUI(t, model, "right")
+	model = pressTUI(t, model, "down")
+	model = pressTUI(t, model, "enter")
+	if model.outcomes[1].Video == nil || model.outcomes[1].Video.BVID != "BV-movement" || !model.outcomes[1].ManualOverride {
+		t.Fatalf("detached outcome = %#v", model.outcomes[1])
+	}
+	if len(model.reviewUnits) != 2 || !reflect.DeepEqual(model.reviewUnits[0].Members, []int{0, 2}) || !reflect.DeepEqual(model.reviewUnits[1].Members, []int{1}) {
+		t.Fatalf("review units after detach = %#v", model.reviewUnits)
 	}
 }
 

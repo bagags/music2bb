@@ -998,3 +998,37 @@ func TestConvertAutomaticallyReviewsUnsafeMatch(t *testing.T) {
 		t.Fatalf("addedTo=%d output=%q", backend.addedTo, out.String())
 	}
 }
+
+func TestClassicalPlainReviewConfirmsMergedVideoOnce(t *testing.T) {
+	shared := music2bb.Video{BVID: "BV-complete", Title: "Complete symphony", Uploader: "orchestra"}
+	songs := []music2bb.Song{{Name: "Movement I"}, {Name: "Movement II"}}
+	backend := &fakeBackend{
+		parse: func(context.Context, string, music2bb.ParseOptions, music2bb.Observer) ([]music2bb.Song, error) {
+			return songs, nil
+		},
+		matchFunc: func(_ []music2bb.Song, _ music2bb.MatchOptions) ([]music2bb.MatchResult, error) {
+			return []music2bb.MatchResult{
+				classicalGroupOutcome(songs[0].Name, shared, 100, 55),
+				classicalGroupOutcome(songs[1].Name, shared, 100, 56),
+			}, nil
+		},
+	}
+	app, out, errOut := testApp(backend)
+	app.IO.Interactive = true
+	app.IO.In = strings.NewReader("\n")
+	exit := app.Run(context.Background(), []string{
+		"convert", "https://example.test/classical", "--no-tui", "--match-profile", "classical",
+		"--manual-review", "--favorite", "target", "--yes",
+	})
+	if exit != ExitSuccess {
+		t.Fatalf("exit = %d, stderr=%q, stdout=%q", exit, errOut.String(), out.String())
+	}
+	if len(backend.addedBVIDs) != 1 || !reflect.DeepEqual(backend.addedBVIDs[0], []string{"BV-complete"}) {
+		t.Fatalf("added BVIDs = %#v", backend.addedBVIDs)
+	}
+	for _, want := range []string{"[合并组] 2 首曲目", "[组 1/1]", "2/2 首曲目，1 个唯一视频"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q: %q", want, out.String())
+		}
+	}
+}

@@ -290,10 +290,14 @@ func (e *Engine) matchSong(ctx context.Context, strategy MatchStrategy, song mod
 		outcome.ReviewReason = model.ReviewSearchFailed
 		outcome.SearchStatus = SearchStatusFailed
 	} else if budgetLimited {
-		outcome.ReviewReason = model.ReviewBudgetExhausted
 		outcome.SearchStatus = SearchStatusBudgetExhausted
+		if outcome.ReviewReason == model.ReviewNone {
+			outcome.ReviewReason = model.ReviewBudgetExhausted
+		}
 	} else if len(outcome.Candidates) == 0 {
-		outcome.ReviewReason = model.ReviewNoCandidates
+		if outcome.ReviewReason == model.ReviewNone {
+			outcome.ReviewReason = model.ReviewNoCandidates
+		}
 		outcome.SearchStatus = SearchStatusCompleted
 	} else {
 		outcome.SearchStatus = SearchStatusCompleted

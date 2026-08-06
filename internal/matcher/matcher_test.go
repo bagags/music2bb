@@ -364,6 +364,22 @@ func TestClassicalCatalogueReferenceBoostHandlesMovementSeparator(t *testing.T) 
 	}
 }
 
+func TestClassicalCatalogueReferenceRejectsDifferentExplicitMovement(t *testing.T) {
+	t.Parallel()
+	classical := resolvedMatcher(t, New(Options{}), service.MatchProfileClassical, nil)
+	song := model.Song{Name: "Symphony No. 40 in G Minor, K. 550: II. Andante"}
+	wrong := model.Video{BVID: "wrong", Title: "Mozart: Symphony No.40 in G minor, K.550 - 1. Molto allegro"}
+	whole := model.Video{BVID: "whole", Title: "Mozart - Symphony No. 40 in G minor, K. 550 [complete]"}
+	results := classical.Match(song, []model.Video{wrong, whole}, 2)
+	byID := make(map[string]model.MatchResult, len(results))
+	for _, result := range results {
+		byID[result.Video.BVID] = result
+	}
+	if byID["wrong"].TitleScore >= 70 || byID["whole"].TitleScore != 100 {
+		t.Fatalf("movement-aware title scores = %#v", byID)
+	}
+}
+
 func TestClassicalCatalogueBoostUsesAnySharedReferenceAndCustomWeights(t *testing.T) {
 	t.Parallel()
 	weights := service.MatchWeights{Title: 7}
@@ -385,7 +401,7 @@ func TestClassicalCatalogueBoostUsesAnySharedReferenceAndCustomWeights(t *testin
 	}
 }
 
-func TestClassicalCatalogueBoostPreservesAmbiguityDecision(t *testing.T) {
+func TestClassicalCatalogueBoostSelectsExactTitleAtFinalDecision(t *testing.T) {
 	t.Parallel()
 	classical := resolvedMatcher(t, New(Options{}), service.MatchProfileClassical, nil)
 	song := model.Song{Name: "Suite BWV 1007"}
@@ -394,8 +410,8 @@ func TestClassicalCatalogueBoostPreservesAmbiguityDecision(t *testing.T) {
 		{BVID: "second", Title: "Performance BWV 1007"},
 	}
 	ranked := classical.Match(song, videos, len(videos))
-	if got := classical.Decide(song, ranked, true); got.ReviewReason != model.ReviewAmbiguous || got.SelectedIndex != -1 {
-		t.Fatalf("catalogue ambiguity decision = %#v for %#v", got, ranked)
+	if got := classical.Decide(song, ranked, true); got.SelectedIndex != 0 || got.Continue || got.ReviewReason != model.ReviewNone {
+		t.Fatalf("catalogue final decision = %#v for %#v", got, ranked)
 	}
 }
 
@@ -414,8 +430,16 @@ func TestClassicalDecisionStopsAtHighConfidenceAndReviewsCloseRecordings(t *test
 		strong,
 		{Video: video("runner"), Matched: true, TitleScore: 100, KeywordScore: 100, Score: 52},
 	}
+	if got := classical.Decide(model.Song{Name: "Moon Light Sonata"}, close, false); !got.Continue || got.SelectedIndex != -1 || got.ReviewReason != model.ReviewAmbiguous {
+		t.Fatalf("classical early close-recording decision = %#v", got)
+	}
+	if got := classical.Decide(model.Song{Name: "Moon Light Sonata"}, close, true); got.SelectedIndex != 0 || got.Continue || got.ReviewReason != model.ReviewNone {
+		t.Fatalf("classical final exact-title decision = %#v", got)
+	}
+	close[0].TitleScore, close[0].KeywordScore = 99, 99
+	close[1].TitleScore, close[1].KeywordScore = 99, 99
 	if got := classical.Decide(model.Song{Name: "Moon Light Sonata"}, close, true); got.ReviewReason != model.ReviewAmbiguous || got.SelectedIndex != -1 {
-		t.Fatalf("classical close-recording decision = %#v", got)
+		t.Fatalf("classical non-exact close-recording decision = %#v", got)
 	}
 }
 

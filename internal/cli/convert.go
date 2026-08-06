@@ -156,7 +156,7 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 		needsReview := hasRequiredReviews(outcomes)
 		if options.manualReview || needsReview {
 			if !a.IO.Interactive {
-				a.printOrderedMatchSummary(outcomes)
+				a.printOrderedMatchSummary(outcomes, music2bb.MatchProfile(options.matchProfile))
 				fmt.Fprintln(a.IO.Err, "存在需要处理的歌曲；请在交互终端运行，或调整输入使所有歌曲可自动选择")
 				return ExitInvalidInput
 			} else {
@@ -164,19 +164,14 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 			}
 		}
 	}
-	a.printOrderedMatchSummary(outcomes)
+	a.printOrderedMatchSummary(outcomes, music2bb.MatchProfile(options.matchProfile))
 
-	matched := 0
-	for _, outcome := range outcomes {
-		if outcome.HasSelection {
-			matched++
-		}
-	}
-	if matched == 0 {
+	matchedTracks, uniqueVideos := selectedOutcomeCounts(outcomes)
+	if matchedTracks == 0 {
 		fmt.Fprintln(a.IO.Err, "没有匹配到任何歌曲")
 		return ExitNoMatches
 	}
-	fmt.Fprintf(a.IO.Out, "匹配成功: %d/%d\n", matched, len(outcomes))
+	fmt.Fprintf(a.IO.Out, "匹配成功: %d/%d 首曲目，%d 个唯一视频\n", matchedTracks, len(outcomes), uniqueVideos)
 	account, err := session.prepareWrite(ctx, observer, outcomes)
 	if err != nil {
 		fmt.Fprintf(a.IO.Err, "登录失败: %v\n", err)
@@ -200,7 +195,7 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 			fmt.Fprintln(a.IO.Err, "非交互模式需要 --yes")
 			return ExitInvalidInput
 		}
-		answer, askErr := a.ask(fmt.Sprintf("确认将 %d 个视频添加到「%s」? [y/N] ", matched, favorite.Title))
+		answer, askErr := a.ask(fmt.Sprintf("确认将 %d 个唯一视频添加到「%s」? [y/N] ", uniqueVideos, favorite.Title))
 		if askErr != nil || !strings.EqualFold(answer, "y") {
 			fmt.Fprintln(a.IO.Out, "已取消")
 			return ExitSuccess
@@ -308,86 +303,137 @@ func (a *App) manualMatch(ctx context.Context, session *conversionSession, song 
 }
 
 func (a *App) reviewMatches(ctx context.Context, session *conversionSession, outcomes []music2bb.MatchResult, reviewAll bool, observer music2bb.Observer) []music2bb.MatchResult {
-	for index := range outcomes {
-		if !reviewAll && !outcomes[index].NeedsReview {
+	units := buildMatchReviewUnits(outcomes, music2bb.MatchProfile(session.options.matchProfile))
+	for _, unit := range units {
+		if unit.grouped() {
+			if reviewAll {
+				a.reviewMatchGroup(ctx, session, outcomes, unit, observer)
+			}
 			continue
 		}
-		for {
-			fmt.Fprintf(a.IO.Out, "[%d/%d] %s - %s（%s）\n", index+1, len(outcomes), outcomes[index].Song.Name, outcomes[index].Song.Artist, reviewReasonText(outcomes[index].ReviewReason))
-			for candidateIndex, candidate := range outcomes[index].Candidates {
-				if candidate.Video != nil {
-					fmt.Fprintf(a.IO.Out, "  %d. %s - %s | 总分 %.1f 标题 %.1f 歌手 %.1f\n", candidateIndex+1, candidate.Video.Title, candidate.Video.Uploader, candidate.Score, candidate.TitleScore, candidate.ArtistScore)
-				}
-			}
-			prompt := "输入候选序号、s 手动搜索、x 跳过"
-			if outcomes[index].HasSelection {
-				prompt += "，或 Enter 保留推荐"
-			}
-			answer, _ := a.ask(prompt + ": ")
-			if selected, err := strconv.Atoi(answer); err == nil && selected > 0 && selected <= len(outcomes[index].Candidates) {
-				candidate := outcomes[index].Candidates[selected-1]
-				candidate.Song = outcomes[index].Song
-				candidate.HasSelection = candidate.Video != nil
-				candidate.Matched = candidate.HasSelection
-				candidate.ManualOverride = candidate.HasSelection
-				candidate.NeedsReview = !candidate.HasSelection
-				candidate.ReviewReason = music2bb.ReviewNone
-				candidate.Candidates = outcomes[index].Candidates
-				outcomes[index] = candidate
-				if candidate.HasSelection {
-					if saveErr := session.recordDecision(candidate, false); saveErr != nil {
-						fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
-					}
-					break
-				}
-			}
-			switch strings.ToLower(answer) {
-			case "":
-				if outcomes[index].HasSelection {
-					outcomes[index].NeedsReview = false
-					outcomes[index].ReviewReason = music2bb.ReviewNone
-					if saveErr := session.recordDecision(outcomes[index], false); saveErr != nil {
-						fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
-					}
-					break
-				}
-			case "s":
-				manual := a.manualMatch(ctx, session, outcomes[index].Song, observer)
-				if manual.HasSelection {
-					manual.NeedsReview = false
-					manual.ReviewReason = music2bb.ReviewNone
-					outcomes[index] = manual
-					break
-				}
-			case "x":
-				outcomes[index].Video = nil
-				outcomes[index].HasSelection = false
-				outcomes[index].NeedsReview = false
-				outcomes[index].ReviewReason = music2bb.ReviewNone
-				outcomes[index].SearchStatus = music2bb.SearchStatusCompleted
-				if saveErr := session.recordDecision(outcomes[index], true); saveErr != nil {
-					fmt.Fprintf(a.IO.Err, "保存跳过决定失败: %v\n", saveErr)
-				}
-				break
-			default:
-				fmt.Fprintln(a.IO.Err, "无效选择；每首待审歌曲必须选择或跳过")
-				continue
-			}
-			if !outcomes[index].NeedsReview {
-				break
-			}
+		index := unit.Members[0]
+		if reviewAll || outcomes[index].NeedsReview {
+			a.reviewOneMatch(ctx, session, outcomes, index, observer)
 		}
 	}
 	return outcomes
 }
 
-func (a *App) printOrderedMatchSummary(outcomes []music2bb.MatchResult) {
-	for index, outcome := range outcomes {
+func (a *App) reviewMatchGroup(ctx context.Context, session *conversionSession, outcomes []music2bb.MatchResult, unit matchReviewUnit, observer music2bb.Observer) {
+	first := outcomes[unit.Members[0]]
+	for {
+		fmt.Fprintf(a.IO.Out, "[合并组] %d 首曲目 → %s - %s (%s)\n", len(unit.Members), first.Video.Title, first.Video.Uploader, first.Video.BVID)
+		for memberIndex, index := range unit.Members {
+			fmt.Fprintf(a.IO.Out, "  %d. [%d/%d] %s - %s\n", memberIndex+1, index+1, len(outcomes), outcomes[index].Song.Name, outcomes[index].Song.Artist)
+		}
+		answer, _ := a.ask("Enter 保留整组，或 e 展开逐首调整: ")
+		switch strings.ToLower(answer) {
+		case "":
+			for _, index := range unit.Members {
+				outcomes[index].NeedsReview = false
+				outcomes[index].ReviewReason = music2bb.ReviewNone
+				if saveErr := session.recordDecision(outcomes[index], false); saveErr != nil {
+					fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
+				}
+			}
+			return
+		case "e":
+			for _, index := range unit.Members {
+				a.reviewOneMatch(ctx, session, outcomes, index, observer)
+			}
+			return
+		default:
+			fmt.Fprintln(a.IO.Err, "无效选择；按 Enter 保留整组，或输入 e 逐首调整")
+		}
+	}
+}
+
+func (a *App) reviewOneMatch(ctx context.Context, session *conversionSession, outcomes []music2bb.MatchResult, index int, observer music2bb.Observer) {
+	for {
+		fmt.Fprintf(a.IO.Out, "[%d/%d] %s - %s（%s）\n", index+1, len(outcomes), outcomes[index].Song.Name, outcomes[index].Song.Artist, outcomeReviewText(outcomes[index]))
+		for candidateIndex, candidate := range outcomes[index].Candidates {
+			if candidate.Video != nil {
+				fmt.Fprintf(a.IO.Out, "  %d. %s - %s | 总分 %.1f 标题 %.1f 歌手 %.1f\n", candidateIndex+1, candidate.Video.Title, candidate.Video.Uploader, candidate.Score, candidate.TitleScore, candidate.ArtistScore)
+			}
+		}
+		prompt := "输入候选序号、s 手动搜索、x 跳过"
+		if outcomes[index].HasSelection {
+			prompt += "，或 Enter 保留推荐"
+		}
+		answer, _ := a.ask(prompt + ": ")
+		if selected, err := strconv.Atoi(answer); err == nil && selected > 0 && selected <= len(outcomes[index].Candidates) {
+			candidate := outcomes[index].Candidates[selected-1]
+			candidate.Song = outcomes[index].Song
+			candidate.HasSelection = candidate.Video != nil
+			candidate.Matched = candidate.HasSelection
+			candidate.ManualOverride = candidate.HasSelection
+			candidate.NeedsReview = !candidate.HasSelection
+			candidate.ReviewReason = music2bb.ReviewNone
+			candidate.Candidates = outcomes[index].Candidates
+			outcomes[index] = candidate
+			if candidate.HasSelection {
+				if saveErr := session.recordDecision(candidate, false); saveErr != nil {
+					fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
+				}
+				break
+			}
+		}
+		switch strings.ToLower(answer) {
+		case "":
+			if outcomes[index].HasSelection {
+				outcomes[index].NeedsReview = false
+				outcomes[index].ReviewReason = music2bb.ReviewNone
+				if saveErr := session.recordDecision(outcomes[index], false); saveErr != nil {
+					fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
+				}
+				break
+			}
+		case "s":
+			manual := a.manualMatch(ctx, session, outcomes[index].Song, observer)
+			if manual.HasSelection {
+				manual.NeedsReview = false
+				manual.ReviewReason = music2bb.ReviewNone
+				outcomes[index] = manual
+				break
+			}
+		case "x":
+			outcomes[index].Video = nil
+			outcomes[index].HasSelection = false
+			outcomes[index].NeedsReview = false
+			outcomes[index].ReviewReason = music2bb.ReviewNone
+			outcomes[index].SearchStatus = music2bb.SearchStatusCompleted
+			if saveErr := session.recordDecision(outcomes[index], true); saveErr != nil {
+				fmt.Fprintf(a.IO.Err, "保存跳过决定失败: %v\n", saveErr)
+			}
+			break
+		default:
+			fmt.Fprintln(a.IO.Err, "无效选择；每首待审歌曲必须选择或跳过")
+			continue
+		}
+		if !outcomes[index].NeedsReview {
+			break
+		}
+	}
+}
+
+func (a *App) printOrderedMatchSummary(outcomes []music2bb.MatchResult, profile music2bb.MatchProfile) {
+	units := buildMatchReviewUnits(outcomes, profile)
+	for unitIndex, unit := range units {
+		if unit.grouped() {
+			first := outcomes[unit.Members[0]]
+			fmt.Fprintf(a.IO.Out, "[组 %d/%d] ✓ %d 首曲目 → %s (%s)\n", unitIndex+1, len(units), len(unit.Members), first.Video.Title, first.Video.BVID)
+			for _, index := range unit.Members {
+				fmt.Fprintf(a.IO.Out, "  - [%d/%d] %s\n", index+1, len(outcomes), outcomes[index].Song.Name)
+			}
+			continue
+		}
+		index := unit.Members[0]
+		outcome := outcomes[index]
 		switch {
 		case outcome.HasSelection && outcome.Video != nil:
 			fmt.Fprintf(a.IO.Out, "[%d/%d] ✓ %s → %s\n", index+1, len(outcomes), outcome.Song.Name, outcome.Video.Title)
 		case outcome.NeedsReview:
-			fmt.Fprintf(a.IO.Out, "[%d/%d] ! %s（%s）\n", index+1, len(outcomes), outcome.Song.Name, reviewReasonText(outcome.ReviewReason))
+			fmt.Fprintf(a.IO.Out, "[%d/%d] ! %s（%s）\n", index+1, len(outcomes), outcome.Song.Name, outcomeReviewText(outcome))
 		default:
 			fmt.Fprintf(a.IO.Out, "[%d/%d] - %s（已跳过）\n", index+1, len(outcomes), outcome.Song.Name)
 		}

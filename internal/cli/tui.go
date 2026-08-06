@@ -319,15 +319,18 @@ type tuiModel struct {
 	compactPane  int
 	showHelp     bool
 
-	account    music2bb.Account
-	songs      []music2bb.Song
-	outcomes   []music2bb.MatchResult
-	processed  []bool
-	confirmed  []bool
-	skipped    []bool
-	matchDone  int
-	songCursor int
-	candCursor int
+	account     music2bb.Account
+	songs       []music2bb.Song
+	outcomes    []music2bb.MatchResult
+	processed   []bool
+	confirmed   []bool
+	skipped     []bool
+	matchDone   int
+	songCursor  int
+	candCursor  int
+	reviewUnits []matchReviewUnit
+	unitCursor  int
+	memberMode  bool
 
 	progressValue      float64
 	progressTarget     float64
@@ -428,6 +431,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.processed = make([]bool, len(m.songs))
 			m.confirmed = make([]bool, len(m.songs))
 			m.skipped = make([]bool, len(m.songs))
+			m.reviewUnits = nil
+			m.unitCursor = 0
+			m.memberMode = false
 			m.matchDone = 0
 			m.validation = ""
 		}
@@ -450,6 +456,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.phase = phaseReview
 		m.phaseText = "审核匹配结果"
+		m.rebuildReviewUnits(0)
 		m.focusFirstUnresolved()
 		return m, tea.Batch(progressCmd, m.controller.waitCmd())
 	case tuiFavoritesMsg:
@@ -471,6 +478,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.outcomes[msg.index].Candidates = cloneMatchResults(msg.candidates)
 			m.outcomes[msg.index].NeedsReview = true
 			m.outcomes[msg.index].ReviewReason = music2bb.ReviewArtistUnverified
+			m.rebuildReviewUnits(msg.index)
 			m.candCursor = 0
 			m.validation = fmt.Sprintf("手动搜索返回 %d 个候选；按 Enter 接受。", len(msg.candidates))
 		}
@@ -735,6 +743,7 @@ func (m *tuiModel) updateReview(key string) (tea.Model, tea.Cmd) {
 	if len(m.outcomes) == 0 {
 		return *m, nil
 	}
+	unit, grouped := m.currentReviewUnit()
 	switch key {
 	case "left", "h":
 		m.moveSong(-1)
@@ -750,8 +759,30 @@ func (m *tuiModel) updateReview(key string) (tea.Model, tea.Cmd) {
 			m.compactPane = 1 - m.compactPane
 		}
 	case "enter":
-		m.acceptCandidate()
+		if grouped && !m.memberMode {
+			m.confirmGroup(unit)
+		} else {
+			m.acceptCandidate()
+		}
+	case "e":
+		if grouped && !m.memberMode {
+			m.memberMode = true
+			m.songCursor = unit.Members[0]
+			m.candCursor = m.recommendedCandidate(m.songCursor)
+			m.validation = "正在单首调整；←/→ 切换组内曲目，Esc 返回整组。"
+		}
+	case "esc":
+		if m.memberMode {
+			m.memberMode = false
+			m.songCursor = unit.Members[0]
+			m.candCursor = m.recommendedCandidate(m.songCursor)
+			m.validation = "已返回合并组。"
+		}
 	case "s":
+		if grouped && !m.memberMode {
+			m.validation = "按 e 进入单首模式后再手动搜索。"
+			return *m, nil
+		}
 		m.overlay = overlaySearch
 		m.searchIndex = m.songCursor
 		query := m.outcomes[m.songCursor].Song.SearchKeywordFull()
@@ -760,8 +791,16 @@ func (m *tuiModel) updateReview(key string) (tea.Model, tea.Cmd) {
 		m.input.CursorEnd()
 		return *m, m.input.Focus()
 	case "x":
+		if grouped && !m.memberMode {
+			m.validation = "按 e 进入单首模式后再跳过某一首。"
+			return *m, nil
+		}
 		m.skipCurrent()
 	case "u":
+		if grouped && !m.memberMode {
+			m.validation = "按 e 进入单首模式后再清除某一首。"
+			return *m, nil
+		}
 		m.clearCurrent()
 	case "c":
 		if unresolved := m.unresolvedCount(); unresolved > 0 {
@@ -781,6 +820,29 @@ func (m *tuiModel) updateReview(key string) (tea.Model, tea.Cmd) {
 		return *m, m.controller.favoritesCmd(cloneMatchResults(m.outcomes))
 	}
 	return *m, nil
+}
+
+func (m *tuiModel) confirmGroup(unit matchReviewUnit) {
+	if !unit.grouped() {
+		return
+	}
+	var firstErr error
+	for _, index := range unit.Members {
+		m.confirmed[index] = true
+		m.skipped[index] = false
+		m.outcomes[index].NeedsReview = false
+		m.outcomes[index].ReviewReason = music2bb.ReviewNone
+		if m.options.manualReview {
+			if err := m.controller.session.recordDecision(m.outcomes[index], false); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	if firstErr != nil {
+		m.validation = "整组已确认，但保存人工决定失败: " + firstErr.Error()
+		return
+	}
+	m.validation = fmt.Sprintf("已确认合并组中的 %d 首曲目。", len(unit.Members))
 }
 
 func (m *tuiModel) updateFavorite(key string) (tea.Model, tea.Cmd) {
@@ -943,7 +1005,7 @@ func (m *tuiModel) beginWrite() tea.Cmd {
 	m.validation = "按 q 可停止剩余写入；已成功项目会保留。"
 	m.writeResult = music2bb.AddResult{FavoriteID: m.selectedFavorite.ID}
 	m.writeDone = 0
-	m.writeTotal, _ = m.selectionCounts()
+	_, m.writeTotal = selectedOutcomeCounts(m.outcomes)
 	return tea.Batch(
 		m.beginProgress(false),
 		m.controller.writeCmd(m.selectedFavorite.ID, cloneMatchResults(m.outcomes)),
@@ -952,6 +1014,27 @@ func (m *tuiModel) beginWrite() tea.Cmd {
 
 func (m *tuiModel) moveSong(delta int) {
 	if len(m.outcomes) == 0 {
+		return
+	}
+	if m.phase == phaseReview && len(m.reviewUnits) > 0 {
+		unit := m.reviewUnits[m.unitCursor]
+		if m.memberMode && unit.grouped() {
+			position := 0
+			for index, member := range unit.Members {
+				if member == m.songCursor {
+					position = index
+					break
+				}
+			}
+			position = (position + delta + len(unit.Members)) % len(unit.Members)
+			m.songCursor = unit.Members[position]
+			m.candCursor = m.recommendedCandidate(m.songCursor)
+			return
+		}
+		m.unitCursor = (m.unitCursor + delta + len(m.reviewUnits)) % len(m.reviewUnits)
+		m.songCursor = m.reviewUnits[m.unitCursor].Members[0]
+		m.memberMode = false
+		m.candCursor = m.recommendedCandidate(m.songCursor)
 		return
 	}
 	m.songCursor = (m.songCursor + delta + len(m.outcomes)) % len(m.outcomes)
@@ -990,11 +1073,13 @@ func (m *tuiModel) acceptCandidate() {
 	*outcome = selected
 	m.confirmed[m.songCursor] = true
 	m.skipped[m.songCursor] = false
+	selectedIndex := m.songCursor
 	if err := m.controller.session.recordDecision(selected, false); err != nil {
 		m.validation = "候选已接受，但保存人工决定失败: " + err.Error()
 	} else {
 		m.validation = "已接受当前候选。"
 	}
+	m.rebuildReviewUnits(selectedIndex)
 }
 
 func (m *tuiModel) skipCurrent() {
@@ -1008,11 +1093,13 @@ func (m *tuiModel) skipCurrent() {
 	m.outcomes[m.songCursor].NeedsReview = false
 	m.outcomes[m.songCursor].ReviewReason = music2bb.ReviewNone
 	m.outcomes[m.songCursor].SearchStatus = music2bb.SearchStatusCompleted
+	selectedIndex := m.songCursor
 	if err := m.controller.session.recordDecision(m.outcomes[m.songCursor], true); err != nil {
 		m.validation = "歌曲已跳过，但保存决定失败: " + err.Error()
 	} else {
 		m.validation = "已跳过当前歌曲。"
 	}
+	m.rebuildReviewUnits(selectedIndex)
 	m.nextUnresolved()
 }
 
@@ -1028,11 +1115,65 @@ func (m *tuiModel) clearCurrent() {
 	if m.outcomes[m.songCursor].ReviewReason == music2bb.ReviewNone {
 		m.outcomes[m.songCursor].ReviewReason = music2bb.ReviewArtistUnverified
 	}
+	selectedIndex := m.songCursor
 	if err := m.controller.session.clearDecision(m.outcomes[m.songCursor].Song); err != nil {
 		m.validation = "选择已清除，但删除历史决定失败: " + err.Error()
 	} else {
 		m.validation = "已清除选择。"
 	}
+	m.rebuildReviewUnits(selectedIndex)
+}
+
+func (m *tuiModel) rebuildReviewUnits(preferredSong int) {
+	m.reviewUnits = buildMatchReviewUnits(m.outcomes, music2bb.MatchProfile(m.options.matchProfile))
+	m.memberMode = false
+	if len(m.reviewUnits) == 0 {
+		m.unitCursor = 0
+		return
+	}
+	if preferredSong < 0 || preferredSong >= len(m.outcomes) {
+		preferredSong = 0
+	}
+	for unitIndex, unit := range m.reviewUnits {
+		for _, member := range unit.Members {
+			if member == preferredSong {
+				m.unitCursor = unitIndex
+				m.songCursor = unit.Members[0]
+				m.candCursor = m.recommendedCandidate(m.songCursor)
+				return
+			}
+		}
+	}
+	m.unitCursor = 0
+	m.songCursor = m.reviewUnits[0].Members[0]
+	m.candCursor = m.recommendedCandidate(m.songCursor)
+}
+
+func (m *tuiModel) currentReviewUnit() (matchReviewUnit, bool) {
+	if m.unitCursor < 0 || m.unitCursor >= len(m.reviewUnits) {
+		return matchReviewUnit{}, false
+	}
+	unit := m.reviewUnits[m.unitCursor]
+	return unit, unit.grouped()
+}
+
+func (m *tuiModel) selectReviewSong(index int) {
+	if index < 0 || index >= len(m.outcomes) {
+		return
+	}
+	for unitIndex, unit := range m.reviewUnits {
+		for _, member := range unit.Members {
+			if member == index {
+				m.unitCursor = unitIndex
+				m.songCursor = unit.Members[0]
+				m.memberMode = false
+				m.candCursor = m.recommendedCandidate(m.songCursor)
+				return
+			}
+		}
+	}
+	m.songCursor = index
+	m.candCursor = m.recommendedCandidate(index)
 }
 
 func (m *tuiModel) resolved(index int) bool {
@@ -1062,13 +1203,11 @@ func (m *tuiModel) unresolvedCount() int {
 func (m *tuiModel) focusFirstUnresolved() {
 	for index := range m.outcomes {
 		if !m.resolved(index) {
-			m.songCursor = index
-			m.candCursor = m.recommendedCandidate(index)
+			m.selectReviewSong(index)
 			return
 		}
 	}
-	m.songCursor = 0
-	m.candCursor = m.recommendedCandidate(0)
+	m.selectReviewSong(0)
 }
 
 func (m *tuiModel) nextUnresolved() {
@@ -1078,8 +1217,7 @@ func (m *tuiModel) nextUnresolved() {
 	for offset := 1; offset <= len(m.outcomes); offset++ {
 		index := (m.songCursor + offset) % len(m.outcomes)
 		if !m.resolved(index) {
-			m.songCursor = index
-			m.candCursor = m.recommendedCandidate(index)
+			m.selectReviewSong(index)
 			return
 		}
 	}
@@ -1160,13 +1298,14 @@ func (m tuiModel) renderBottomLine(text string, width int) string {
 
 func (m tuiModel) renderHeader(width int) string {
 	automatic, review, skipped, failed := m.counts()
+	_, uniqueVideos := selectedOutcomeCounts(m.outcomes)
 	progress := ""
 	if m.phase == phaseWrite && m.writeTotal > 0 {
 		progress = fmt.Sprintf(" %d/%d", m.writeDone, m.writeTotal)
 	} else if len(m.songs) > 0 {
 		progress = fmt.Sprintf(" %d/%d", m.matchDone, len(m.songs))
 	}
-	text := fmt.Sprintf(" music2bb · %s%s  自动 %d  待审 %d  跳过 %d  失败 %d", m.phaseName(), progress, automatic, review, skipped, failed)
+	text := fmt.Sprintf(" music2bb · %s%s  自动 %d  视频 %d  待审 %d  跳过 %d  失败 %d", m.phaseName(), progress, automatic, uniqueVideos, review, skipped, failed)
 	style := lipgloss.NewStyle().Padding(0, 1)
 	if m.colorEnabled {
 		style = style.Bold(true).Foreground(m.pickColor("#5A263E", "#FFE4EF")).Background(m.pickColor("#FBE3EE", "#563247"))
@@ -1219,6 +1358,9 @@ func (m tuiModel) renderSongs(width, height int) string {
 		}
 		return m.phaseText + "\n\n等待歌曲列表…"
 	}
+	if m.phase == phaseReview && len(m.reviewUnits) > 0 {
+		return m.renderReviewUnits(width, height)
+	}
 	blocks := make([]string, len(m.songs))
 	selectedStart := 0
 	selectedHeight := 1
@@ -1238,6 +1380,64 @@ func (m tuiModel) renderSongs(width, height int) string {
 	selectedPadding := maxInt(0, (vp.Height()-selectedHeight)/2)
 	vp.SetYOffset(maxInt(0, selectedStart-selectedPadding))
 	return vp.View()
+}
+
+func (m tuiModel) renderReviewUnits(width, height int) string {
+	blocks := make([]string, len(m.reviewUnits))
+	selectedStart := 0
+	selectedHeight := 1
+	lineOffset := 0
+	for index, unit := range m.reviewUnits {
+		block := m.renderReviewUnit(index, unit, width)
+		blocks[index] = block
+		blockHeight := lipgloss.Height(block)
+		if index == m.unitCursor {
+			selectedStart = lineOffset
+			selectedHeight = blockHeight
+		}
+		lineOffset += blockHeight
+	}
+	vp := viewport.New(viewport.WithWidth(maxInt(1, width)), viewport.WithHeight(maxInt(1, height)))
+	vp.SetContent(strings.Join(blocks, "\n"))
+	selectedPadding := maxInt(0, (vp.Height()-selectedHeight)/2)
+	vp.SetYOffset(maxInt(0, selectedStart-selectedPadding))
+	return vp.View()
+}
+
+func (m tuiModel) renderReviewUnit(index int, unit matchReviewUnit, width int) string {
+	if !unit.grouped() {
+		return m.renderSong(unit.Members[0], width)
+	}
+	selected := index == m.unitCursor
+	marker := "  "
+	if selected {
+		marker = "› "
+	}
+	status := "[自动]"
+	for _, member := range unit.Members {
+		if !m.resolved(member) {
+			status = "[待确认]"
+			break
+		}
+	}
+	first := m.outcomes[unit.Members[0]]
+	text := fmt.Sprintf("%s%3d %s  %d 首曲目 → %s", marker, index+1, status, len(unit.Members), first.Video.Title)
+	lines := []string{ansi.TruncateWc(text, maxInt(1, width), "…")}
+	if selected && m.memberMode {
+		for _, member := range unit.Members {
+			memberMarker := "    "
+			if member == m.songCursor {
+				memberMarker = "  • "
+			}
+			line := fmt.Sprintf("%s[%d] %s", memberMarker, member+1, m.outcomes[member].Song.Name)
+			lines = append(lines, ansi.TruncateWc(line, maxInt(1, width), "…"))
+		}
+	}
+	block := strings.Join(lines, "\n")
+	if selected && m.colorEnabled {
+		block = lipgloss.NewStyle().Bold(true).Foreground(m.pickColor("#AD3F70", "#FFB4D2")).Render(block)
+	}
+	return block
 }
 
 func (m tuiModel) renderSong(index, width int) string {
@@ -1297,11 +1497,14 @@ func (m tuiModel) renderDetails(width, height int) string {
 	if m.songCursor < 0 || m.songCursor >= len(m.outcomes) {
 		return "等待匹配结果…"
 	}
+	if unit, grouped := m.currentReviewUnit(); grouped && !m.memberMode {
+		return m.renderGroupDetails(unit, width, height)
+	}
 	outcome := m.outcomes[m.songCursor]
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s — %s\n", outcome.Song.Name, fallback(outcome.Song.Artist, "未知歌手"))
 	fmt.Fprintf(&b, "专辑: %s   时长: %s\n", fallback(outcome.Song.Album, "—"), fallback(outcome.Song.Duration, "—"))
-	fmt.Fprintf(&b, "状态: %s   审核原因: %s\n\n", m.songStatus(m.songCursor), reviewReasonText(outcome.ReviewReason))
+	fmt.Fprintf(&b, "状态: %s   审核原因: %s\n\n", m.songStatus(m.songCursor), outcomeReviewText(outcome))
 	if len(outcome.Candidates) == 0 {
 		b.WriteString("没有候选。按 s 手动搜索，或按 x 跳过。")
 		return b.String()
@@ -1326,6 +1529,20 @@ func (m tuiModel) renderDetails(width, height int) string {
 	return vp.View()
 }
 
+func (m tuiModel) renderGroupDetails(unit matchReviewUnit, width, height int) string {
+	first := m.outcomes[unit.Members[0]]
+	var b strings.Builder
+	fmt.Fprintf(&b, "合并视频组 · %d 首曲目\n\n", len(unit.Members))
+	fmt.Fprintf(&b, "%s\nUP: %s   %s\n%s\n\n", first.Video.Title, fallback(first.Video.Uploader, "—"), first.Video.BVID, first.Video.URL())
+	for _, member := range unit.Members {
+		fmt.Fprintf(&b, "  [%d/%d] %s — %s\n", member+1, len(m.outcomes), m.outcomes[member].Song.Name, fallback(m.outcomes[member].Song.Artist, "未知歌手"))
+	}
+	b.WriteString("\nEnter 确认整组；按 e 进入单首模式后可改选、搜索或跳过。")
+	vp := viewport.New(viewport.WithWidth(maxInt(1, width)), viewport.WithHeight(maxInt(1, height)))
+	vp.SetContent(strings.TrimRight(b.String(), "\n"))
+	return vp.View()
+}
+
 func (m tuiModel) renderFavorites() string {
 	var b strings.Builder
 	b.WriteString("选择收藏夹\n\n")
@@ -1345,14 +1562,16 @@ func (m tuiModel) renderFavorites() string {
 
 func (m tuiModel) renderConfirmation() string {
 	selected, skipped := m.selectionCounts()
+	_, uniqueVideos := selectedOutcomeCounts(m.outcomes)
 	failed := m.failedCount()
-	return fmt.Sprintf("确认写入\n\n目标: %s\n已选: %d\n跳过: %d\n搜索失败: %d\n\n[c/Enter] 开始写入  [b] 返回", m.selectedFavorite.Title, selected, skipped, failed)
+	return fmt.Sprintf("确认写入\n\n目标: %s\n已选曲目: %d\n唯一视频: %d\n跳过: %d\n搜索失败: %d\n\n[c/Enter] 开始写入  [b] 返回", m.selectedFavorite.Title, selected, uniqueVideos, skipped, failed)
 }
 
 func (m tuiModel) renderWrite() string {
 	selected, skipped := m.selectionCounts()
-	return fmt.Sprintf("正在写入「%s」\n\n计划添加: %d\n跳过: %d\n已成功: %d\n已失败: %d\n\n%s",
-		m.selectedFavorite.Title, selected, skipped, len(m.writeResult.Succeeded), len(m.writeResult.Failed), m.validation)
+	_, uniqueVideos := selectedOutcomeCounts(m.outcomes)
+	return fmt.Sprintf("正在写入「%s」\n\n已选曲目: %d\n计划添加唯一视频: %d\n跳过: %d\n已成功: %d\n已失败: %d\n\n%s",
+		m.selectedFavorite.Title, selected, uniqueVideos, skipped, len(m.writeResult.Succeeded), len(m.writeResult.Failed), m.validation)
 }
 
 func (m tuiModel) renderOverlay(width, height int) string {
@@ -1387,6 +1606,7 @@ func (m tuiModel) renderOverlay(width, height int) string {
 			"←/→ 或 h/l  上一首/下一首",
 			"↑/↓ 或 k/j  浏览候选",
 			"Enter 接受候选   Tab 下一待审（窄屏同时切换窗格）",
+			"合并组: Enter 确认整组，e 单首调整，Esc 返回整组",
 			"s 手动搜索   x 跳过   u 清除选择   c 继续",
 			"收藏夹: ↑/↓ 选择，n 新建；确认页 c 写入",
 			"q 或 Ctrl-C 取消；写入时会保留已成功项目",
@@ -1416,6 +1636,12 @@ func (m tuiModel) renderFooter() string {
 	case phaseMatch:
 		return " ↑/↓ 歌曲  ? 帮助  q 取消"
 	case phaseReview:
+		if _, grouped := m.currentReviewUnit(); grouped && !m.memberMode {
+			return " ←/→ 视频组  Enter 确认整组  e 单首调整  Tab 下一待审  c 继续  ? 帮助  q 取消"
+		}
+		if m.memberMode {
+			return " ←/→ 组内曲目  ↑/↓ 候选  Enter 接受  s 搜索  x 跳过  Esc 返回整组  ? 帮助  q 取消"
+		}
 		return " ←/→ 歌曲  ↑/↓ 候选  Enter 接受  Tab 下一待审  s 搜索  x 跳过  u 清除  c 继续  ? 帮助  q 取消"
 	case phaseFavorite:
 		return " ↑/↓ 选择  Enter 确认  n 新建  r 刷新  ? 帮助  q 取消"

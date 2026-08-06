@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	catalogue "github.com/bagags/classical-catalogue-id-parser"
+	classicalmeta "github.com/bagags/music2bb-go/internal/classical"
 	"github.com/bagags/music2bb-go/internal/model"
 	"github.com/bagags/music2bb-go/internal/service"
 )
@@ -122,7 +123,12 @@ func normalizeWeights(weights service.MatchWeights) (service.MatchWeights, error
 // ComputeTitleScore calculates song/title similarity on the 0-100 scale.
 func (m *Matcher) ComputeTitleScore(song model.Song, video model.Video) float64 {
 	if m.profile == service.MatchProfileClassical && catalogue.SharedReference(song.Name, video.Title) {
-		return 100
+		if classicalmeta.MovementCompatible(song.Name, video.Title) {
+			return 100
+		}
+		// Keep a conflicting movement visible for manual review without allowing
+		// the shared work reference to make it automatically selectable.
+		return math.Min(similarityScore(song.Name, video.Title), 69)
 	}
 	return similarityScore(song.Name, video.Title)
 }
@@ -346,7 +352,12 @@ func (m *Matcher) Decide(_ model.Song, ranked []model.MatchResult, finalPhase bo
 		}
 	}
 	if m.profile == service.MatchProfileClassical && meetsCandidateThreshold(ranked, 45) {
-		if candidateHasMargin(ranked) {
+		// Keep gathering candidates during adaptive search, but do not force an
+		// exact classical title into review solely because another recording has
+		// a close aggregate score. At the final decision point the complete title
+		// evidence is authoritative and the remaining components select the best
+		// recording.
+		if candidateHasMargin(ranked) || (finalPhase && effectiveTitleScore(ranked[0]) >= 100) {
 			decision.SelectedIndex = 0
 			decision.Continue = false
 			return decision

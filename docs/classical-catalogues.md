@@ -17,10 +17,12 @@ grammar, and normalization rules.
 
 Only the `classical` profile consults the catalogue parser. A shared reference
 sets the candidate's title component to 100 before the existing six configured
-weights are applied. A different reference does not reduce or otherwise change
-the ordinary similarity score. The `standard` profile, query phases, custom
-weights, `KeywordScore` compatibility alias, total thresholds, and ambiguity
-rules are unchanged.
+weights are applied unless the source and candidate explicitly name different
+movements. A conflicting single-movement candidate remains visible but is
+capped below the automatic title threshold. A different reference does not
+reduce or otherwise change the ordinary similarity score. The `standard`
+profile, query phases, custom weights, `KeywordScore` compatibility alias,
+total thresholds, and ambiguity rules are unchanged.
 
 ## Parser compatibility
 

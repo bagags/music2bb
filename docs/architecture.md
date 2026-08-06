@@ -83,16 +83,19 @@ relative weights. A scorer supplies ordered query phases, ranks the deduplicated
 aggregate on six normalized components, and decides whether the service should
 stop or continue. Standard mode may stop after exact artist evidence; classical
 mode always aggregates the title-only fallback. Both apply profile-specific
-title, total-score, and runner-up thresholds, and every unresolved outcome
+title, total-score, and runner-up thresholds. At the final classical decision,
+an exact 100-point title that meets the total threshold may select the highest
+aggregate candidate without the runner-up margin. Every unresolved outcome
 carries a public review reason.
 
 The classical scorer also consults the dependency-free external
 [`classical-catalogue-id-parser`](https://github.com/bagags/classical-catalogue-id-parser)
 module. When the source song name and candidate title contain the same complete
 catalogue reference, the title component becomes 100 before the configured six
-weights are applied. Standard scoring never invokes this boost, and a catalogue
-mismatch leaves the existing similarity score unchanged. Registry provenance,
-versioning, and the strict identifier grammar are documented in
+weights are applied. An explicit source/candidate movement conflict suppresses
+that boost and caps the candidate below the automatic title threshold. Standard
+scoring never invokes this behavior, and a catalogue mismatch leaves the
+existing similarity score unchanged. Registry provenance, versioning, and the strict identifier grammar are documented in
 [`classical-catalogues.md`](classical-catalogues.md).
 
 The CLI's full-screen and plain frontends share one conversion session for
@@ -108,6 +111,8 @@ the aggregate after every page and stops at the profile decision threshold;
 retained candidate count does not control request count. Defaults are five
 candidates, two workers, two search requests per second with burst one, and a
 four-remote-request budget per song. Cache hits do not consume that budget.
+Budget exhaustion is recorded as search status and does not replace a more
+specific matcher review reason.
 
 The Bilibili boundary caches unscored page snapshots under
 `CacheDir/search/v1/`, partitioned by an opaque anonymous fingerprint hash or
@@ -122,6 +127,17 @@ ID rather than position. Checkpoint and decision corruption is fatal and the
 original file is preserved. Version 1 is additive: write-receipt fields are
 optional, and no Phase 1-3 state operation overwrites or migrates the existing
 account-cookie file.
+
+Before classical CLI review, songs sharing a catalogue identity and carrying
+split automatic selections use their retained candidates to choose a
+whole-work consensus video; already-aligned selections remain stable. Candidates must
+be found independently for at least two eligible movements; coverage, duration
+fit, average score, and deterministic tie-breakers select the winner. Review then
+derives presentation-only groups for repeated exact BVIDs whose per-song
+automatic results have 100-point titles and meet the classical total threshold.
+Group membership is not persisted: outcomes and manual overrides remain
+independent per source song, allowing one movement to detach without changing
+the others.
 
 Favorite writes emit a receipt for every completed remote item. The CLI saves
 each receipt atomically inside the playlist checkpoint, keyed by target favorite

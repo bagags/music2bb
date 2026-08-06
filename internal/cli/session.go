@@ -139,6 +139,12 @@ func (s *conversionSession) match(ctx context.Context, songs []music2bb.Song, ob
 	s.telemetry.budgetCapacity = len(pendingSongs) * normalizedSearchBudget(s.options.searchBudget)
 	s.telemetryMu.Unlock()
 	if len(pendingSongs) == 0 {
+		changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfile(s.options.matchProfile))
+		for _, index := range changed {
+			if saveErr := s.state.saveOutcome(outcomes[index]); saveErr != nil {
+				return outcomes, persistentStateError("save aligned conversion checkpoint", saveErr)
+			}
+		}
 		s.emitVerboseSearchSummary(observer, outcomes)
 		return outcomes, nil
 	}
@@ -166,6 +172,19 @@ func (s *conversionSession) match(ctx context.Context, songs []music2bb.Song, ob
 	for position, index := range pendingIndexes {
 		if position < len(pendingOutcomes) {
 			outcomes[index] = pendingOutcomes[position]
+		}
+	}
+	changed := alignClassicalWorkSelections(outcomes, music2bb.MatchProfile(s.options.matchProfile))
+	toSave := make(map[int]struct{}, len(pendingIndexes)+len(changed))
+	for _, index := range pendingIndexes {
+		toSave[index] = struct{}{}
+	}
+	for _, index := range changed {
+		toSave[index] = struct{}{}
+	}
+	for index := range outcomes {
+		if _, ok := toSave[index]; !ok {
+			continue
 		}
 		if saveErr := s.state.saveOutcome(outcomes[index]); saveErr != nil && persistenceErr == nil {
 			persistenceErr = persistentStateError("save conversion checkpoint", saveErr)
@@ -231,7 +250,9 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 		remaining := s.options.searchBudget - outcomes[index].RemoteRequests
 		if remaining <= 0 {
 			outcomes[index].SearchStatus = music2bb.SearchStatusBudgetExhausted
-			outcomes[index].ReviewReason = music2bb.ReviewBudgetExhausted
+			if outcomes[index].ReviewReason == music2bb.ReviewNone || outcomes[index].ReviewReason == music2bb.ReviewNotSearched {
+				outcomes[index].ReviewReason = music2bb.ReviewBudgetExhausted
+			}
 			outcomes[index].RiskReason = ""
 			continue
 		}

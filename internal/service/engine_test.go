@@ -446,7 +446,7 @@ func TestMatchUsesPageWidthOrderAndPerSongBudget(t *testing.T) {
 	if matchErr != nil {
 		t.Fatal(matchErr)
 	}
-	if outcomes[0].RemoteRequests != 4 || outcomes[0].SearchStatus != SearchStatusBudgetExhausted || outcomes[0].ReviewReason != model.ReviewBudgetExhausted {
+	if outcomes[0].RemoteRequests != 4 || outcomes[0].SearchStatus != SearchStatusBudgetExhausted || outcomes[0].ReviewReason != model.ReviewWeakTitle {
 		t.Fatalf("budgeted outcome = %#v", outcomes[0])
 	}
 	want := []SearchRequest{
