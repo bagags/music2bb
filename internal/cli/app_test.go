@@ -750,6 +750,11 @@ func TestHelpUsesGenericPlaylistURL(t *testing.T) {
 	if !strings.Contains(out.String(), "music2bb license") {
 		t.Fatalf("help omits license command: %q", out.String())
 	}
+	if !strings.Contains(out.String(), "music2bb profiles list") ||
+		!strings.Contains(out.String(), "music2bb profiles import <file>") ||
+		!strings.Contains(out.String(), "music2bb profiles export <name>") {
+		t.Fatalf("help omits profile commands: %q", out.String())
+	}
 }
 
 func TestConvertUsageUsesGenericPlaylistURL(t *testing.T) {

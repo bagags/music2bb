@@ -276,9 +276,12 @@ error categories and CLI exit codes.
 The complete `internal/config/defaults/default.toml` is source-controlled and
 embedded into the executable. It is atomically copied to
 `ConfigDir/profiles/default.toml` only when missing. Users own every file under
-that profile directory and create custom profiles manually; the CLI and GUI do
-not edit or manage them. Legacy `b.txt`, `w.txt`, and `w-up.txt` files are
-ignored in place and are not part of one-time migration.
+that profile directory. The CLI manages those files only through explicit
+`profiles list`, `profiles import`, and `profiles export` commands; imports and
+exports pass through the same strict parser and atomic writer used by config
+initialization. The GUI does not edit or manage profiles. Legacy `b.txt`,
+`w.txt`, and `w-up.txt` files are ignored in place and are not part of one-time
+migration.
 
 ## Test tiers
 

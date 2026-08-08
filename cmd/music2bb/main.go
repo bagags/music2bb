@@ -38,11 +38,18 @@ func run(args []string) int {
 		return cli.ExitInternal
 	}
 	defer engine.Close()
+	configDir, cacheDir := engine.PersistentStatePaths()
+	profiles, err := newCLIProfileStore(configDir, cacheDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "初始化 profile 管理失败: %v\n", err)
+		return cli.ExitInternal
+	}
 
 	application := &cli.App{
-		Backend: engine,
-		Browser: engine.Browser(),
-		Updater: selfupdate.New(version),
+		Backend:  engine,
+		Browser:  engine.Browser(),
+		Updater:  selfupdate.New(version),
+		Profiles: profiles,
 		IO: cli.IO{
 			In:          os.Stdin,
 			Out:         os.Stdout,

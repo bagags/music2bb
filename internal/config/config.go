@@ -314,7 +314,13 @@ func uniqueNonEmptyPaths(paths []string) []string {
 	return result
 }
 
-func atomicWriteFile(path string, data []byte, mode fs.FileMode) (err error) {
+var errAtomicDestinationExists = errors.New("atomic destination exists")
+
+func atomicWriteFile(path string, data []byte, mode fs.FileMode) error {
+	return atomicWriteFileMode(path, data, mode, true)
+}
+
+func atomicWriteFileMode(path string, data []byte, mode fs.FileMode, replace bool) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -325,9 +331,7 @@ func atomicWriteFile(path string, data []byte, mode fs.FileMode) (err error) {
 	temporaryName := temporary.Name()
 	defer func() {
 		_ = temporary.Close()
-		if err != nil {
-			_ = os.Remove(temporaryName)
-		}
+		_ = os.Remove(temporaryName)
 	}()
 	if err = temporary.Chmod(mode); err != nil {
 		return err
@@ -341,7 +345,14 @@ func atomicWriteFile(path string, data []byte, mode fs.FileMode) (err error) {
 	if err = temporary.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(temporaryName, path); err != nil {
+	if replace {
+		if err = os.Rename(temporaryName, path); err != nil {
+			return err
+		}
+	} else if err = os.Link(temporaryName, path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return errAtomicDestinationExists
+		}
 		return err
 	}
 	return os.Chmod(path, mode)

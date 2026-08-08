@@ -205,7 +205,19 @@ music2bb cache clear --all
 
 `classical` mode 使用 55、10、20、10、5，更强调作品标题并允许不同演奏者或录音。曲名与候选标题包含同一个完整古典作品目录编号（例如 `BWV 1007`、`Hob. XVI:52`），且候选没有明确指向另一个乐章时，标题分提升为 100；编号不同不会扣减原有相似度。明确冲突的单乐章候选仍会保留供人工选择，但标题分被限制在自动选择门槛以下。它始终执行并聚合纯标题回退，不因歌手证据提前结束；最终标题分下限仍为 70，总分下限提高为 45。一般候选仍须领先第二名 5 分，但最终搜索阶段的标题 100 分候选会直接按总分选择最高项。标题不足 100 的相近录音仍以 `ambiguous` 进入审核。可通过 `--classical` 为一次转换启用，不做自动识别或持久化默认。内置目录符号表的来源、版本和解析规则见 [`docs/classical-catalogues.md`](docs/classical-catalogues.md)。
 
-关键词 profile 位于配置目录的 `profiles/`。首次运行只会原子生成 `default.toml`；自定义 profile 由用户手工创建并通过 `--profile <name>` 选择，profile 之间不继承。完整 schema、过滤优先级、正则规则和评分公式见 [`docs/keyword-profiles.md`](docs/keyword-profiles.md)。
+关键词 profile 位于配置目录的 `profiles/`。首次运行只会原子生成 `default.toml`；自定义 profile 由用户手工创建或通过 CLI 导入，并通过 `--profile <name>` 选择，profile 之间不继承。完整 schema、过滤优先级、正则规则和评分公式见 [`docs/keyword-profiles.md`](docs/keyword-profiles.md)。
+
+可通过 CLI 查看、导入和导出完整 TOML profile：
+
+```bash
+music2bb profiles list
+music2bb profiles import ./classical.toml
+music2bb profiles import ./shared.toml --name classical --force
+music2bb profiles export classical
+music2bb profiles export classical --output ./classical.toml --force
+```
+
+`profiles list` 显示规范名称、有效性、默认标记和完整路径，因此不需要先猜测配置目录。导入会在写入前严格校验 TOML 语法、完整 schema、版本、权重和正则表达式；文件名默认作为 profile 名称，也可用 `--name` 覆盖。导入和导出默认拒绝覆盖已有文件，只有显式 `--force` 才会替换。未指定 `--output` 时，导出文件写入系统下载目录：Windows 为 `%USERPROFILE%\Downloads`、macOS 为 `~/Downloads`、Linux 优先使用 XDG 下载目录并回退到 `~/Downloads`。三个命令都接受 `--config-dir`。
 
 在 classical CLI 审核前，同一目录编号但自动结果发生分裂的乐章会先进行作品级对齐；已经一致的作品保持原选择。程序从各乐章保留的候选中寻找至少被两个乐章独立搜到的完整作品视频，优先选择覆盖更多乐章、时长更接近源乐章总时长且平均分更高的候选，再把它应用到该作品的自动结果；人工选择不会被覆盖。随后，至少两首曲目若选择了同一 BVID，且每首标题分均为 100、总分均达到 45，会合并为一个视频组。默认全屏界面可进入组内单独改选；文本界面使用 `--manual-review` 时可一次确认整组或展开逐首调整。匹配汇总同时显示曲目数和唯一视频数，收藏夹写入仍按 BVID 去重。
 
@@ -248,7 +260,7 @@ music2bb browser clear
 | 文件 | 作用 |
 |---|---|
 | `profiles/default.toml` | 首次运行自动生成的默认完整 profile |
-| `profiles/<name>.toml` | 用户手工创建的独立自定义 profile |
+| `profiles/<name>.toml` | 用户手工创建或通过 `profiles import` 导入的独立自定义 profile |
 
 旧 `b.txt`、`w.txt` 和 `w-up.txt` 已完全失效：程序不会读取、迁移或删除它们。旧 `.cookies/bilibili.json` 仍可在首次迁移时原子复制到新 Cookie 目录；不会修改或删除旧文件。Cookie 文件使用仅所有者可读写权限。
 

@@ -24,6 +24,34 @@ control characters, and a `.toml` suffix are rejected.
 The former `b.txt`, `w.txt`, and `w-up.txt` files are completely inactive.
 They are not read, migrated, or deleted.
 
+## CLI management
+
+Use the profile commands to discover the resolved directory and move complete
+TOML profiles between installations:
+
+```text
+music2bb profiles list [--config-dir DIR]
+music2bb profiles import FILE [--name NAME] [--force] [--config-dir DIR]
+music2bb profiles export NAME [--output FILE] [--force] [--config-dir DIR]
+```
+
+`profiles list` reports each name, full path, default marker, and validation
+status in deterministic order. Invalid TOML files remain visible as `invalid`
+so they can be found and repaired.
+
+Import accepts one `.toml` file. Its filename stem becomes the profile name
+unless `--name` is provided. The complete TOML grammar and profile schema,
+including the version, allowed fields, weights, and regular expressions, are
+validated before the destination is opened. An invalid import therefore never
+creates or replaces a profile. Existing profiles, including `default`, require
+`--force` and are replaced with an atomic file operation.
+
+Export validates the stored profile and preserves its exact TOML bytes. Without
+`--output`, `<name>.toml` is written to the current user's Downloads directory:
+`%USERPROFILE%\Downloads` on Windows, `~/Downloads` on macOS, and the XDG user
+Downloads directory with `~/Downloads` fallback on Linux. `--output` selects an
+exact file path. Existing export files require `--force`.
+
 ## Schema
 
 Only `version`, `whitelist`, `blacklist`, `boost`, `penalty`, `uploader`, and

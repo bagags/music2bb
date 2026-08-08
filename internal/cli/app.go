@@ -46,12 +46,14 @@ type IO struct {
 }
 
 type App struct {
-	Backend Backend
-	Browser BrowserManager
-	Updater UpdateManager
-	IO      IO
-	Version string
-	reader  *bufio.Reader
+	Backend      Backend
+	Browser      BrowserManager
+	Updater      UpdateManager
+	Profiles     ProfileStore
+	IO           IO
+	Version      string
+	reader       *bufio.Reader
+	downloadsDir func() (string, error)
 }
 
 func (a *App) Run(ctx context.Context, args []string) int {
@@ -78,6 +80,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.runBrowser(ctx, commandArgs)
 	case "cache":
 		return a.runCache(ctx, commandArgs)
+	case "profiles":
+		return a.runProfiles(commandArgs)
 	case "update":
 		return a.runUpdate(ctx, commandArgs)
 	case "version":
@@ -109,6 +113,9 @@ func (a *App) defaults() {
 	if a.reader == nil {
 		a.reader = bufio.NewReader(a.IO.In)
 	}
+	if a.downloadsDir == nil {
+		a.downloadsDir = defaultDownloadsDir
+	}
 }
 
 func (a *App) printHelp() {
@@ -123,6 +130,9 @@ func (a *App) printHelp() {
   music2bb browser install|status|clear
   music2bb cache status
   music2bb cache clear --search|--checkpoints|--decisions|--anonymous-identity|--all
+  music2bb profiles list
+  music2bb profiles import <file> [--name NAME] [--force]
+  music2bb profiles export <name> [--output FILE] [--force]
   music2bb update [check]
   music2bb version
   music2bb license`)
