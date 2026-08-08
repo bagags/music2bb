@@ -25,25 +25,26 @@ type Backend interface {
 }
 
 type Options struct {
-	SearchPages   int
-	TopK          int
-	Workers       int
-	SearchBudget  int
-	Profile       music2bb.MatchProfile
-	Identity      string
-	BrowserPolicy music2bb.BrowserPolicy
-	Manual        bool
-	ReviewAll     bool
-	AllowQR       bool
-	Fresh         bool
-	RefreshSearch bool
-	CustomWeights *music2bb.MatchWeights
+	SearchPages    int
+	TopK           int
+	Workers        int
+	SearchBudget   int
+	Mode           music2bb.MatchMode
+	KeywordProfile music2bb.KeywordProfile
+	Identity       string
+	BrowserPolicy  music2bb.BrowserPolicy
+	Manual         bool
+	ReviewAll      bool
+	AllowQR        bool
+	Fresh          bool
+	RefreshSearch  bool
+	CustomWeights  *music2bb.MatchWeights
 }
 
 func DefaultOptions() Options {
 	return Options{
 		SearchPages: 3, TopK: 5, Workers: 2, SearchBudget: 4,
-		Profile: music2bb.MatchProfileStandard, Identity: "auto",
+		Mode: music2bb.MatchModeStandard, KeywordProfile: music2bb.KeywordProfileDefault, Identity: "auto",
 		BrowserPolicy: music2bb.BrowserAuto, AllowQR: true,
 	}
 }
@@ -52,7 +53,7 @@ func (o Options) Validate() error {
 	if o.SearchPages < 1 || o.TopK < 1 || o.Workers < 1 || o.SearchBudget < 1 {
 		return &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "options", Message: "页数、候选数、并发数和请求预算都必须大于 0"}
 	}
-	if o.Profile != music2bb.MatchProfileStandard && o.Profile != music2bb.MatchProfileClassical {
+	if o.Mode != music2bb.MatchModeStandard && o.Mode != music2bb.MatchModeClassical {
 		return &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "options", Message: "未知匹配策略"}
 	}
 	if o.Identity != "auto" && o.Identity != string(music2bb.SearchIdentityAnonymous) && o.Identity != string(music2bb.SearchIdentitySession) {
@@ -63,7 +64,7 @@ func (o Options) Validate() error {
 	}
 	if o.CustomWeights != nil {
 		w := o.CustomWeights
-		if w.Title < 0 || w.Artist < 0 || w.Quality < 0 || w.Official < 0 || w.Popularity < 0 || w.Uploader < 0 || w.Title+w.Artist+w.Quality+w.Official+w.Popularity+w.Uploader <= 0 {
+		if w.Title < 0 || w.Artist < 0 || w.Preference < 0 || w.Popularity < 0 || w.Uploader < 0 || w.Title+w.Artist+w.Preference+w.Popularity+w.Uploader <= 0 {
 			return &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "options", Message: "自定义权重必须非负且至少一项为正"}
 		}
 	}

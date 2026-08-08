@@ -43,9 +43,11 @@ type App struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 
-	messages  chan uiMessage
-	activeTab int
-	nav       [6]widget.Clickable
+	messages                   chan uiMessage
+	activeTab                  int
+	nav                        [6]widget.Clickable
+	dialogTitle, dialogMessage string
+	dialogUntil                time.Time
 
 	busy      bool
 	operation string
@@ -136,15 +138,26 @@ type App struct {
 	refreshCache  widget.Clickable
 	clearCache    widget.Clickable
 
-	openProject    widget.Clickable
-	openLicense    widget.Clickable
-	releaseChecker *music2bb.ReleaseChecker
-	updateInfo     *music2bb.UpdateInfo
-	updateCheck    widget.Clickable
-	openReleases   widget.Clickable
-	pageList       widget.List
-	stageList      widget.List
-	logList        widget.List
+	openProject      widget.Clickable
+	openLicense      widget.Clickable
+	themeColor       widget.Editor
+	themeRed         widget.Float
+	themeGreen       widget.Float
+	themeBlue        widget.Float
+	applyTheme       widget.Clickable
+	resetTheme       widget.Clickable
+	themePicker      widget.Clickable
+	closeThemePicker widget.Clickable
+	themePickerOpen  bool
+	themeMode        widget.Enum
+	appliedThemeMode string
+	releaseChecker   *music2bb.ReleaseChecker
+	updateInfo       *music2bb.UpdateInfo
+	updateCheck      widget.Clickable
+	openReleases     widget.Clickable
+	pageList         widget.List
+	stageList        widget.List
+	logList          widget.List
 }
 
 func New(window *app.Window, backend core.Backend, version string) *App {
@@ -157,15 +170,20 @@ func New(window *app.Window, backend core.Backend, version string) *App {
 		cacheChecks:   make(map[state.CacheKind]*widget.Bool),
 	}
 	a.releaseChecker = music2bb.NewReleaseChecker(version)
-	a.theme.Palette.Bg = rgba(0x0d1117ff)
-	a.theme.Palette.Fg = rgba(0xe6edf3ff)
-	a.theme.Palette.ContrastBg = rgba(0x238636ff)
-	a.theme.Palette.ContrastFg = rgba(0xffffffff)
+	a.theme.Palette.Bg = colorBackground
+	a.theme.Palette.Fg = colorOnSurface
+	a.theme.Palette.ContrastBg = colorPrimary
+	a.theme.Palette.ContrastFg = colorOnPrimary
 	a.theme.TextSize = unit.Sp(15)
 
 	a.playlistURL.SingleLine = true
 	a.searchQuery.SingleLine = true
 	a.bvidInput.SingleLine = true
+	a.themeColor.SingleLine = true
+	a.themeColor.SetText("#BCC3FF")
+	a.setThemeSliders(colorPrimary)
+	a.themeMode.Value = "system"
+	a.applyThemeMode()
 	a.manualSongs.SingleLine = false
 	a.manualSongs.SetText("")
 	for editor, value := range map[*widget.Editor]string{
@@ -176,7 +194,7 @@ func New(window *app.Window, backend core.Backend, version string) *App {
 		editor.SingleLine = true
 		editor.SetText(value)
 	}
-	a.profile.Value = string(music2bb.MatchProfileStandard)
+	a.profile.Value = string(music2bb.MatchModeStandard)
 	a.identity.Value = "auto"
 	a.browserPolicy.Value = string(music2bb.BrowserAuto)
 	a.allowQR.Value = true
@@ -319,6 +337,15 @@ func (a *App) fail(err error) {
 }
 
 func (a *App) handleActions(gtx layout.Context) {
+	if a.themeMode.Value != a.appliedThemeMode {
+		a.applyThemeMode()
+	}
+	for a.themePicker.Clicked(gtx) {
+		a.themePickerOpen = true
+	}
+	for a.closeThemePicker.Clicked(gtx) {
+		a.themePickerOpen = false
+	}
 	for i := range a.nav {
 		for a.nav[i].Clicked(gtx) {
 			a.activeTab = i
@@ -432,6 +459,25 @@ func (a *App) handleActions(gtx layout.Context) {
 	for a.openReleases.Clicked(gtx) {
 		_ = openURL("https://github.com/bagags/music2bb-go/releases")
 	}
+	for a.applyTheme.Clicked(gtx) {
+		if err := a.applyThemeColor(a.themeColor.Text()); err != nil {
+			a.showDialog("主题颜色格式无效", "请输入完整的十六进制颜色，例如 #6750A4。")
+			continue
+		}
+		a.setThemeSliders(colorPrimary)
+		a.status = "主题色已更新"
+	}
+	for a.resetTheme.Clicked(gtx) {
+		a.themeColor.SetText("#BCC3FF")
+		_ = a.applyThemeColor(a.themeColor.Text())
+		a.setThemeSliders(colorPrimary)
+		a.status = "已恢复默认主题色"
+	}
+}
+
+func (a *App) showDialog(title, message string) {
+	a.dialogTitle, a.dialogMessage = title, message
+	a.dialogUntil = time.Now().Add(2500 * time.Millisecond)
 }
 
 func (a *App) selectConversionInput(manual bool) {
@@ -510,7 +556,7 @@ func (a *App) startConversion(manualInput bool) {
 			app.progress = 0
 			app.status = fmt.Sprintf("正在匹配 0/%d：后台会按限速逐页搜索，可随时取消", len(songs))
 			app.appendLog(fmt.Sprintf("开始 Bilibili 匹配：%d 首 · %d 并发 · 每首最多 %d 个远程请求 · 身份 %s · 策略 %s",
-				len(songs), options.Workers, options.SearchBudget, options.Identity, options.Profile))
+				len(songs), options.Workers, options.SearchBudget, options.Identity, options.Mode))
 		})
 		outcomes, matchErr := session.Match(ctx, songs, a.observer())
 		return func(app *App) {
@@ -551,7 +597,7 @@ func (a *App) readOptions() (core.Options, error) {
 	if defaults.SearchBudget, err = positiveInt(a.searchBudget.Text()); err != nil {
 		return defaults, fmt.Errorf("请求预算: %w", err)
 	}
-	defaults.Profile = music2bb.MatchProfile(a.profile.Value)
+	defaults.Mode = music2bb.MatchMode(a.profile.Value)
 	defaults.Identity = a.identity.Value
 	defaults.BrowserPolicy = music2bb.BrowserPolicy(a.browserPolicy.Value)
 	defaults.Manual, defaults.ReviewAll, defaults.AllowQR = a.manualMode.Value, a.reviewAll.Value, a.allowQR.Value
@@ -564,7 +610,7 @@ func (a *App) readOptions() (core.Options, error) {
 				return defaults, errorsText("权重必须是数字")
 			}
 		}
-		defaults.CustomWeights = &music2bb.MatchWeights{Title: numbers[0], Artist: numbers[1], Quality: numbers[2], Official: numbers[3], Popularity: numbers[4], Uploader: numbers[5]}
+		defaults.CustomWeights = &music2bb.MatchWeights{Title: numbers[0], Artist: numbers[1], Preference: numbers[2] + numbers[3], Popularity: numbers[4], Uploader: numbers[5]}
 	}
 	return defaults, defaults.Validate()
 }

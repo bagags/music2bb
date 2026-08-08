@@ -9,6 +9,7 @@ require (
 )
 
 require (
+	github.com/BurntSushi/toml v1.5.0 // indirect
 	gioui.org/shader v1.0.8 // indirect
 	github.com/bagags/classical-catalogue-id-parser v0.2.1 // indirect
 	github.com/go-rod/rod v0.116.2 // indirect

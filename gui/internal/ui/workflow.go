@@ -42,5 +42,6 @@ func (a *App) openConvertStage(stage int) {
 	if a.setConvertStage(stage) {
 		return
 	}
-	a.status = "请先完成前一阶段"
+	previous := convertStageLabels[a.maxUnlockedConvertStage()]
+	a.showDialog("暂时无法进入此阶段", "请先完成“"+previous+"”，再继续下一步。")
 }

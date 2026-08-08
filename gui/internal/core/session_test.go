@@ -2,15 +2,21 @@ package core
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	music2bb "github.com/bagags/music2bb-go"
 )
 
 type fakeBackend struct {
-	dir       string
-	matchRuns int
-	writes    int
+	dir           string
+	matchRuns     int
+	writes        int
+	searchErrs    []error
+	searchRuns    int
+	beforeReceipt func()
 }
 
 func (f *fakeBackend) LoginWithOptions(context.Context, music2bb.LoginOptions, music2bb.Observer) (music2bb.Account, error) {
@@ -35,6 +41,11 @@ func (f *fakeBackend) Match(_ context.Context, songs []music2bb.Song, _ music2bb
 	return result, nil
 }
 func (f *fakeBackend) SearchCandidatesWithOptions(context.Context, music2bb.Song, string, music2bb.CandidateSearchOptions) ([]music2bb.MatchResult, error) {
+	index := f.searchRuns
+	f.searchRuns++
+	if index < len(f.searchErrs) {
+		return nil, f.searchErrs[index]
+	}
 	return nil, nil
 }
 func (f *fakeBackend) VideoDetail(context.Context, string) (music2bb.Video, error) {
@@ -48,6 +59,9 @@ func (f *fakeBackend) CreateFavorite(context.Context, music2bb.CreateFavoriteReq
 }
 func (f *fakeBackend) AddToFavorite(_ context.Context, favoriteID int64, matches []music2bb.MatchResult, observer music2bb.Observer) (music2bb.AddResult, error) {
 	f.writes++
+	if f.beforeReceipt != nil {
+		f.beforeReceipt()
+	}
 	result := music2bb.AddResult{FavoriteID: favoriteID}
 	for _, match := range matches {
 		result.Succeeded = append(result.Succeeded, match.Video.BVID)
@@ -103,5 +117,48 @@ func TestSessionWriteRejectsUnresolvedSong(t *testing.T) {
 	}}, nil)
 	if err == nil || backend.writes != 0 {
 		t.Fatalf("write error = %v, writes = %d", err, backend.writes)
+	}
+}
+
+func TestManualSearchRiskControlBlocksSubsequentWrites(t *testing.T) {
+	risk := &music2bb.Error{
+		Category: music2bb.ErrorNetwork, Operation: "search", Message: "risk control",
+		RiskReason: music2bb.RiskControlCode412,
+	}
+	backend := &fakeBackend{dir: t.TempDir(), searchErrs: []error{risk, risk}}
+	session, err := NewSession(backend, "manual", DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Search(context.Background(), music2bb.Song{Name: "song"}, "query"); err == nil {
+		t.Fatal("manual search unexpectedly succeeded")
+	}
+	video := music2bb.Video{BVID: "BV1"}
+	_, err = session.Write(context.Background(), 9, []music2bb.MatchResult{{
+		Song: music2bb.Song{Name: "song"}, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted,
+	}}, nil)
+	if err == nil || backend.writes != 0 {
+		t.Fatalf("write error = %v, writes = %d", err, backend.writes)
+	}
+}
+
+func TestWriteReturnsReceiptPersistenceFailureAfterRemoteSuccess(t *testing.T) {
+	dir := t.TempDir()
+	backend := &fakeBackend{dir: dir}
+	backend.beforeReceipt = func() {
+		if err := os.WriteFile(filepath.Join(dir, "conversions"), []byte("blocks directory creation"), 0o600); err != nil {
+			t.Errorf("prepare persistence failure: %v", err)
+		}
+	}
+	session, err := NewSession(backend, "manual", DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := music2bb.Video{BVID: "BV1"}
+	result, err := session.Write(context.Background(), 9, []music2bb.MatchResult{{
+		Song: music2bb.Song{Name: "song"}, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted,
+	}}, nil)
+	if len(result.Succeeded) != 1 || err == nil || !strings.Contains(err.Error(), "save write receipt") {
+		t.Fatalf("result = %#v, error = %v", result, err)
 	}
 }

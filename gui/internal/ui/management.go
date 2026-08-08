@@ -49,7 +49,7 @@ func (a *App) layoutAccount(gtx layout.Context) layout.Dimensions {
 		if a.lastError != "" {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
+					return roundedSurface(gtx, colorErrorContainer, unit.Dp(12), colorError, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 						return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							label := material.Body2(a.theme, "登录失败："+a.lastError)
 							label.Color = colorDanger
@@ -76,15 +76,13 @@ func (a *App) layoutAccount(gtx layout.Context) layout.Dimensions {
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return material.Button(a.theme, &a.loginButton, "登录 / 验证").Layout(gtx)
+									return a.md3Button(gtx, &a.loginButton, "登录 / 验证", buttonFilled)
 								}), layout.Rigid(spacerH(8)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									style := material.Button(a.theme, &a.logoutButton, "退出并清除本地登录")
-									style.Background = colorWarn
-									return style.Layout(gtx)
+									return a.md3Button(gtx, &a.logoutButton, "退出并清除本地登录", buttonDanger)
 								}), layout.Rigid(spacerH(8)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return material.Button(a.theme, &a.resetAnon, "重置匿名搜索身份").Layout(gtx)
+									return a.md3Button(gtx, &a.resetAnon, "重置匿名搜索身份", buttonOutlined)
 								}),
 							)
 						}),
@@ -104,7 +102,7 @@ func (a *App) layoutFavorites(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(spacer(10)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return material.Button(a.theme, &a.loadFavorites, "登录并刷新收藏夹").Layout(gtx)
+				return a.md3Button(gtx, &a.loadFavorites, "登录并刷新收藏夹", buttonTonal)
 			}),
 			layout.Rigid(spacer(10)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -131,7 +129,7 @@ func (a *App) layoutFavorites(gtx layout.Context) layout.Dimensions {
 									if a.selectedFavorite == favorite.ID {
 										prefix = "●"
 									}
-									return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
+									return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 										return layout.UniformInset(unit.Dp(9)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 											return layout.Flex{}.Layout(gtx,
 												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -166,7 +164,7 @@ func (a *App) layoutFavorites(gtx layout.Context) layout.Dimensions {
 							return material.CheckBox(a.theme, &a.favoritePublic, "公开可见").Layout(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return material.Button(a.theme, &a.createFavorite, "创建收藏夹").Layout(gtx)
+							return a.md3Button(gtx, &a.createFavorite, "创建收藏夹", buttonFilled)
 						}),
 					)
 				})
@@ -223,19 +221,17 @@ func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(a.theme, &a.refreshBrowser, "刷新状态").Layout(gtx)
+						return a.md3Button(gtx, &a.refreshBrowser, "刷新状态", buttonTonal)
 					}), layout.Rigid(spacerH(8)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						label := "下载并校验托管 Chromium"
 						if a.browserLoaded && a.browserStatus.Source == music2bb.BrowserSourceSystem && a.browserStatus.Installed {
 							label = "系统浏览器已就绪"
 						}
-						return material.Button(a.theme, &a.installBrowser, label).Layout(gtx)
+						return a.md3Button(gtx, &a.installBrowser, label, buttonFilled)
 					}), layout.Rigid(spacerH(8)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						style := material.Button(a.theme, &a.clearBrowser, "清理托管浏览器缓存")
-						style.Background = colorWarn
-						return style.Layout(gtx)
+						return a.md3Button(gtx, &a.clearBrowser, "清理托管浏览器缓存", buttonDanger)
 					}),
 				)
 			}),
@@ -284,12 +280,10 @@ func (a *App) layoutStorage(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(a.theme, &a.refreshCache, "刷新统计").Layout(gtx)
+						return a.md3Button(gtx, &a.refreshCache, "刷新统计", buttonTonal)
 					}), layout.Rigid(spacerH(8)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						style := material.Button(a.theme, &a.clearCache, "清理所选状态")
-						style.Background = colorWarn
-						return style.Layout(gtx)
+						return a.md3Button(gtx, &a.clearCache, "清理所选状态", buttonDanger)
 					}),
 				)
 			}),
@@ -319,11 +313,19 @@ func (a *App) layoutAbout(gtx layout.Context) layout.Dimensions {
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.metric(gtx, "缓存目录", cacheDir) }),
 						layout.Rigid(spacer(10)),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.sectionTitle(gtx, "主题外观", "默认跟随系统；可在小弹窗中切换浅色、深色或调整主题主色")
+						}),
+						layout.Rigid(spacer(8)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.md3Button(gtx, &a.themePicker, "调整主题外观", buttonTonal)
+						}),
+						layout.Rigid(spacer(16)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return a.sectionTitle(gtx, "应用更新", "检查最新稳定版；当前 Releases 尚未发布桌面构件，请从下载页获取匹配平台的 GUI 包")
 						}),
 						layout.Rigid(spacer(6)),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return material.Button(a.theme, &a.updateCheck, "检查更新").Layout(gtx)
+							return a.md3Button(gtx, &a.updateCheck, "检查更新", buttonTonal)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if a.updateInfo == nil {
@@ -338,7 +340,7 @@ func (a *App) layoutAbout(gtx layout.Context) layout.Dimensions {
 									return a.label(gtx, fmt.Sprintf("当前 %s，可用核心发行版 %s", info.CurrentVersion, info.LatestVersion), true)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return material.Button(a.theme, &a.openReleases, "打开下载页面").Layout(gtx)
+									return a.md3Button(gtx, &a.openReleases, "打开下载页面", buttonFilled)
 								}),
 							)
 						}),
@@ -350,10 +352,10 @@ func (a *App) layoutAbout(gtx layout.Context) layout.Dimensions {
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return material.Button(a.theme, &a.openProject, "打开项目主页").Layout(gtx)
+									return a.md3Button(gtx, &a.openProject, "打开项目主页", buttonTonal)
 								}), layout.Rigid(spacerH(8)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return material.Button(a.theme, &a.openLicense, "查看完整许可证").Layout(gtx)
+									return a.md3Button(gtx, &a.openLicense, "查看完整许可证", buttonText)
 								}),
 							)
 						}),

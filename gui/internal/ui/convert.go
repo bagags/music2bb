@@ -36,14 +36,15 @@ func (a *App) layoutConvertStages(gtx layout.Context) layout.Dimensions {
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			style := material.Button(a.theme, &a.stageTabs[index], fmt.Sprintf("%d  %s", index+1, title))
-			style.Inset = layout.Inset{Top: unit.Dp(9), Right: unit.Dp(8), Bottom: unit.Dp(9), Left: unit.Dp(8)}
+			style.CornerRadius = unit.Dp(20)
+			style.Inset = layout.Inset{Top: unit.Dp(9), Right: unit.Dp(12), Bottom: unit.Dp(9), Left: unit.Dp(12)}
 			switch {
 			case index == a.convertStage:
-				style.Background, style.Color = colorAccent, a.theme.Palette.ContrastFg
+				style.Background, style.Color = colorPrimary, colorOnPrimary
 			case index <= maxUnlocked:
-				style.Background, style.Color = colorPanel2, a.theme.Palette.Fg
+				style.Background, style.Color = colorSecondaryCont, colorOnSecondaryCont
 			default:
-				style.Background, style.Color = colorPanel, colorMuted
+				style.Background, style.Color = colorSurfaceLow, colorMuted
 			}
 			return style.Layout(gtx)
 		}))
@@ -125,20 +126,18 @@ func (a *App) layoutWriteStage(gtx layout.Context) layout.Dimensions {
 func (a *App) layoutStageActions(gtx layout.Context, backLabel, nextLabel string, nextEnabled bool) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			style := material.Button(a.theme, &a.stageBack, backLabel)
-			style.Background = colorPanel2
-			return style.Layout(gtx)
+			return a.md3Button(gtx, &a.stageBack, backLabel, buttonTonal)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if nextLabel == "" {
 				return layout.Dimensions{}
 			}
-			style := material.Button(a.theme, &a.stageNext, nextLabel)
+			kind := buttonFilled
 			if !nextEnabled {
-				style.Background, style.Color = colorBorder, colorMuted
+				kind = buttonOutlined
 			}
-			return style.Layout(gtx)
+			return a.md3Button(gtx, &a.stageNext, nextLabel, kind)
 		}),
 	)
 }
@@ -177,7 +176,7 @@ func (a *App) layoutConversionInput(gtx layout.Context) layout.Dimensions {
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.editor(gtx, &a.playlistURL, "https://…") }),
 					layout.Rigid(spacerH(8)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(a.theme, &a.startURL, "使用链接，继续设置").Layout(gtx)
+						return a.md3Button(gtx, &a.startURL, "使用链接，继续设置", buttonFilled)
 					}),
 				)
 			}),
@@ -192,7 +191,7 @@ func (a *App) layoutConversionInput(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(spacer(6)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return material.Button(a.theme, &a.startManual, "使用手工歌曲，继续设置").Layout(gtx)
+				return a.md3Button(gtx, &a.startManual, "使用手工歌曲，继续设置", buttonTonal)
 			}),
 		)
 	})
@@ -309,11 +308,11 @@ func (a *App) layoutSongList(gtx layout.Context) layout.Dimensions {
 					}
 				}
 				return a.songClicks[index].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					bg := colorPanel
+					bg := colorSurfaceContainer
 					if index == a.selectedSong {
-						bg = colorPanel2
+						bg = colorSecondaryCont
 					}
-					return background(gtx, bg, func(gtx layout.Context) layout.Dimensions {
+					return roundedSurface(gtx, bg, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							name, status := a.songs[index].Name, "等待"
 							statusColor := colorMuted
@@ -372,11 +371,11 @@ func (a *App) layoutOutcomeDetail(gtx layout.Context) layout.Dimensions {
 					return a.editor(gtx, &a.searchQuery, out.Song.SearchKeywordFull())
 				}),
 				layout.Rigid(spacerH(6)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return material.Button(a.theme, &a.manualSearch, "搜索").Layout(gtx)
+					return a.md3Button(gtx, &a.manualSearch, "搜索", buttonFilled)
 				}),
 				layout.Rigid(spacerH(6)), layout.Flexed(.45, func(gtx layout.Context) layout.Dimensions { return a.editor(gtx, &a.bvidInput, "BVID") }),
 				layout.Rigid(spacerH(6)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return material.Button(a.theme, &a.directBVID, "使用 BVID").Layout(gtx)
+					return a.md3Button(gtx, &a.directBVID, "使用 BVID", buttonTonal)
 				}),
 			)
 		}),
@@ -386,15 +385,13 @@ func (a *App) layoutOutcomeDetail(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Spacing: layout.SpaceBetween}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return material.Button(a.theme, &a.keepSelection, "确认当前推荐").Layout(gtx)
+					return a.md3Button(gtx, &a.keepSelection, "确认当前推荐", buttonFilled)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					style := material.Button(a.theme, &a.skipSong, "跳过")
-					style.Background = colorWarn
-					return style.Layout(gtx)
+					return a.md3Button(gtx, &a.skipSong, "跳过", buttonOutlined)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return material.Button(a.theme, &a.undoDecision, "撤销人工决定").Layout(gtx)
+					return a.md3Button(gtx, &a.undoDecision, "撤销人工决定", buttonText)
 				}),
 			)
 		}),
@@ -410,7 +407,7 @@ func (a *App) layoutOutcomeMetadata(gtx layout.Context, out *music2bb.MatchResul
 	if out.RiskReason != "" {
 		risk = string(out.RiskReason)
 	}
-	return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
+	return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(9)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -431,7 +428,7 @@ func (a *App) layoutSelectedVideo(gtx layout.Context, out *music2bb.MatchResult)
 	if out.Video == nil {
 		return a.label(gtx, "尚未选择视频", true)
 	}
-	return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
+	return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			tags := "—"
 			if len(out.Video.Tags) > 0 {
@@ -444,19 +441,19 @@ func (a *App) layoutSelectedVideo(gtx layout.Context, out *music2bb.MatchResult)
 					return label.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.label(gtx, fmt.Sprintf("UP：%s · %s · %s · 总分 %.1f · 官方 %t · 认证 %t", out.Video.Uploader, out.Video.Duration, out.Video.BVID, out.Score, out.Video.IsOfficial, out.Video.IsVerified), true)
+					return a.label(gtx, fmt.Sprintf("UP：%s · %s · %s · 总分 %.1f · 官方 %t · 认证 %t", out.Video.Uploader, out.Video.Duration, out.Video.BVID, out.Score, out.Video.IsVerified, out.Video.IsVerified), true)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return a.label(gtx, fmt.Sprintf("播放 %d · 收藏 %d · 弹幕 %d · 标签 %s", out.Video.PlayCount, out.Video.FavoriteCount, out.Video.DanmakuCount, tags), true)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.label(gtx, fmt.Sprintf("评分：标题 %.1f · 歌手 %.1f · 质量 %.1f · 官方 %.1f · 热度 %.1f · UP %.1f", out.TitleScore, out.ArtistScore, out.QualityScore, out.OfficialScore, out.PopularityScore, out.UploaderScore), true)
+					return a.label(gtx, fmt.Sprintf("评分：标题 %.1f · 歌手 %.1f · 质量 %.1f · 官方 %.1f · 热度 %.1f · UP %.1f", out.TitleScore, out.ArtistScore, out.PreferenceScore, out.PreferenceScore, out.PopularityScore, out.UploaderScore), true)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(a.theme, &a.openVideo, "打开视频").Layout(gtx)
+						return a.md3Button(gtx, &a.openVideo, "打开视频", buttonTonal)
 					}), layout.Rigid(spacerH(6)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(a.theme, &a.openSource, "打开歌单").Layout(gtx)
+						return a.md3Button(gtx, &a.openSource, "打开歌单", buttonText)
 					}))
 				}),
 			)
@@ -480,7 +477,7 @@ func (a *App) layoutCandidates(gtx layout.Context, out *music2bb.MatchResult) la
 		}
 		return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return a.candidateClicks[index].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
+				return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 					return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if candidate.Video == nil {
 							return a.label(gtx, "无效候选", true)
@@ -492,7 +489,7 @@ func (a *App) layoutCandidates(gtx layout.Context, out *music2bb.MatchResult) la
 								return label.Layout(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return a.label(gtx, fmt.Sprintf("%s · %s · 总分 %.1f | 标题 %.1f 歌手 %.1f 质量 %.1f 官方 %.1f 热度 %.1f UP %.1f", candidate.Video.Uploader, candidate.Video.BVID, candidate.Score, candidate.TitleScore, candidate.ArtistScore, candidate.QualityScore, candidate.OfficialScore, candidate.PopularityScore, candidate.UploaderScore), true)
+								return a.label(gtx, fmt.Sprintf("%s · %s · 总分 %.1f | 标题 %.1f 歌手 %.1f 质量 %.1f 官方 %.1f 热度 %.1f UP %.1f", candidate.Video.Uploader, candidate.Video.BVID, candidate.Score, candidate.TitleScore, candidate.ArtistScore, candidate.PreferenceScore, candidate.PreferenceScore, candidate.PopularityScore, candidate.UploaderScore), true)
 							}),
 						)
 					})
@@ -510,7 +507,7 @@ func (a *App) layoutWritePanel(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(spacer(8)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return material.Button(a.theme, &a.loadFavorites, "登录并刷新收藏夹").Layout(gtx)
+				return a.md3Button(gtx, &a.loadFavorites, "登录并刷新收藏夹", buttonTonal)
 			}),
 			layout.Rigid(spacer(6)),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -544,11 +541,11 @@ func (a *App) layoutWritePanel(gtx layout.Context) layout.Dimensions {
 				return material.CheckBox(a.theme, &a.writeConfirm, fmt.Sprintf("确认把 %d 个已选视频写入目标收藏夹", selectedCount(a.outcomes))).Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				style := material.Button(a.theme, &a.writeResults, "开始写入")
+				kind := buttonFilled
 				if unresolvedCount(a.outcomes) > 0 || a.selectedFavorite == 0 {
-					style.Background = colorBorder
+					kind = buttonOutlined
 				}
-				return style.Layout(gtx)
+				return a.md3Button(gtx, &a.writeResults, "开始写入", kind)
 			}),
 		)
 	})

@@ -119,12 +119,31 @@ func (s *Session) Match(ctx context.Context, songs []music2bb.Song, observer mus
 		return outcomes, nil
 	}
 
+	var persistenceMu sync.Mutex
+	var persistenceErr error
+	persisted := make(map[string]struct{}, len(pending))
+	recordPersistenceError := func(operation string, err error) {
+		if err == nil {
+			return
+		}
+		persistenceMu.Lock()
+		if persistenceErr == nil {
+			persistenceErr = fmt.Errorf("%s: %w", operation, err)
+		}
+		persistenceMu.Unlock()
+	}
 	tracking := music2bb.ObserverFunc(func(event music2bb.ProgressEvent) {
 		if event.Kind == music2bb.EventSong && event.Operation == "match" {
 			event.Current += completed
 			event.Total = len(songs)
 			if event.Outcome != nil {
-				_ = s.store.SaveOutcome(*event.Outcome)
+				if saveErr := s.store.SaveOutcome(*event.Outcome); saveErr != nil {
+					recordPersistenceError("save conversion checkpoint", saveErr)
+				} else {
+					persistenceMu.Lock()
+					persisted[event.Outcome.Song.StableSourceID()] = struct{}{}
+					persistenceMu.Unlock()
+				}
 			}
 		}
 		if observer != nil {
@@ -136,11 +155,18 @@ func (s *Session) Match(ctx context.Context, songs []music2bb.Song, observer mus
 		if position < len(matched) {
 			outcomes[index] = matched[position]
 		}
-		if saveErr := s.store.SaveOutcome(outcomes[index]); saveErr != nil && matchErr == nil {
-			matchErr = saveErr
+		sourceID := outcomes[index].Song.StableSourceID()
+		persistenceMu.Lock()
+		_, alreadyPersisted := persisted[sourceID]
+		persistenceMu.Unlock()
+		if !alreadyPersisted {
+			recordPersistenceError("save conversion checkpoint", s.store.SaveOutcome(outcomes[index]))
 		}
 	}
-	return outcomes, matchErr
+	recordPersistenceError("compact conversion checkpoint", s.store.Compact())
+	persistenceMu.Lock()
+	defer persistenceMu.Unlock()
+	return outcomes, errors.Join(matchErr, persistenceErr)
 }
 
 func (s *Session) matchPending(ctx context.Context, songs []music2bb.Song, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
@@ -153,7 +179,7 @@ func (s *Session) matchPending(ctx context.Context, songs []music2bb.Song, obser
 	}
 	base := music2bb.MatchOptions{
 		SearchPages: s.options.SearchPages, TopK: s.options.TopK, Workers: s.options.Workers,
-		Profile: s.options.Profile, Weights: s.options.CustomWeights, SearchIdentity: identity,
+		Mode: s.options.Mode, Profile: s.options.KeywordProfile, Weights: s.options.CustomWeights, SearchIdentity: identity,
 		SearchBudget: s.options.SearchBudget, SearchCachePolicy: s.cachePolicy(),
 	}
 	outcomes, err := s.backend.Match(ctx, songs, base, observer)
@@ -206,16 +232,25 @@ func (s *Session) Search(ctx context.Context, song music2bb.Song, query string) 
 		}
 		identity = music2bb.SearchIdentitySession
 	}
-	options := music2bb.CandidateSearchOptions{Limit: 10, Profile: s.options.Profile, Weights: s.options.CustomWeights, SearchIdentity: identity, SearchCachePolicy: s.cachePolicy()}
+	options := music2bb.CandidateSearchOptions{Limit: 10, Mode: s.options.Mode, Profile: s.options.KeywordProfile, Weights: s.options.CustomWeights, SearchIdentity: identity, SearchCachePolicy: s.cachePolicy()}
 	results, err := s.backend.SearchCandidatesWithOptions(ctx, song, strings.TrimSpace(query), options)
-	if riskReason(err) == "" || s.options.Identity != "auto" || identity == music2bb.SearchIdentitySession {
+	reason := riskReason(err)
+	if reason == "" || s.options.Identity != "auto" || identity == music2bb.SearchIdentitySession {
+		if reason != "" {
+			s.blockWrites(reason)
+		}
 		return results, err
 	}
 	if _, loginErr := s.Login(ctx, nil); loginErr != nil {
+		s.blockWrites(reason)
 		return results, loginErr
 	}
 	options.SearchIdentity = music2bb.SearchIdentitySession
-	return s.backend.SearchCandidatesWithOptions(ctx, song, strings.TrimSpace(query), options)
+	results, err = s.backend.SearchCandidatesWithOptions(ctx, song, strings.TrimSpace(query), options)
+	if reason = riskReason(err); reason != "" {
+		s.blockWrites(reason)
+	}
+	return results, err
 }
 
 func (s *Session) VideoDetail(ctx context.Context, bvid string) (music2bb.Video, error) {
@@ -273,9 +308,29 @@ func (s *Session) Write(ctx context.Context, favoriteID int64, outcomes []music2
 	if len(pending) == 0 {
 		return result, nil
 	}
+	var persistenceMu sync.Mutex
+	var persistenceErr error
+	receiptSeen := make(map[string]struct{})
+	saveReceipt := func(item music2bb.WriteReceipt) {
+		key := fmt.Sprintf("%t\x00%s", item.Succeeded, item.BVID)
+		persistenceMu.Lock()
+		if _, ok := receiptSeen[key]; ok {
+			persistenceMu.Unlock()
+			return
+		}
+		receiptSeen[key] = struct{}{}
+		persistenceMu.Unlock()
+		if saveErr := s.store.SaveWriteReceipt(item); saveErr != nil {
+			persistenceMu.Lock()
+			if persistenceErr == nil {
+				persistenceErr = fmt.Errorf("save write receipt: %w", saveErr)
+			}
+			persistenceMu.Unlock()
+		}
+	}
 	tracking := music2bb.ObserverFunc(func(event music2bb.ProgressEvent) {
 		if event.WriteReceipt != nil {
-			_ = s.store.SaveWriteReceipt(*event.WriteReceipt)
+			saveReceipt(*event.WriteReceipt)
 		}
 		if observer != nil {
 			observer.Observe(event)
@@ -286,12 +341,21 @@ func (s *Session) Write(ctx context.Context, favoriteID int64, outcomes []music2
 	result.Failed = append(result.Failed, written.Failed...)
 	result.Skipped = append(result.Skipped, written.Skipped...)
 	for _, bvid := range written.Succeeded {
-		_ = s.store.SaveWriteReceipt(music2bb.WriteReceipt{FavoriteID: favoriteID, BVID: bvid, Succeeded: true})
+		saveReceipt(music2bb.WriteReceipt{FavoriteID: favoriteID, BVID: bvid, Succeeded: true})
 	}
 	for _, failure := range written.Failed {
-		_ = s.store.SaveWriteReceipt(music2bb.WriteReceipt{FavoriteID: favoriteID, BVID: failure.BVID, Reason: failure.Reason})
+		saveReceipt(music2bb.WriteReceipt{FavoriteID: favoriteID, BVID: failure.BVID, Reason: failure.Reason})
 	}
-	return result, writeErr
+	if compactErr := s.store.Compact(); compactErr != nil {
+		persistenceMu.Lock()
+		if persistenceErr == nil {
+			persistenceErr = fmt.Errorf("compact write receipts: %w", compactErr)
+		}
+		persistenceMu.Unlock()
+	}
+	persistenceMu.Lock()
+	defer persistenceMu.Unlock()
+	return result, errors.Join(writeErr, persistenceErr)
 }
 
 func (s *Session) prepareSearch(ctx context.Context) error {

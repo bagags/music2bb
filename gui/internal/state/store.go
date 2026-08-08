@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -52,6 +53,14 @@ type failedReceipt struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+type writeDelta struct {
+	FavoriteID int64     `json:"favoriteID"`
+	BVID       string    `json:"bvid"`
+	Succeeded  bool      `json:"succeeded"`
+	Reason     string    `json:"reason,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
 type decision struct {
 	Version   int             `json:"version"`
 	SourceID  string          `json:"sourceID"`
@@ -67,6 +76,7 @@ type Store struct {
 	rawURL         string
 	playlistID     string
 	checkpointPath string
+	journalPath    string
 	decisionsDir   string
 	doc            checkpoint
 	loaded         bool
@@ -81,6 +91,7 @@ func New(configDir, rawURL string) *Store {
 	return &Store{
 		now: time.Now, rawURL: rawURL, playlistID: id,
 		checkpointPath: filepath.Join(configDir, "conversions", "v1", id+".json"),
+		journalPath:    filepath.Join(configDir, "conversions", "v1", id+".journal"),
 		decisionsDir:   filepath.Join(configDir, "decisions", "v1"),
 	}
 }
@@ -122,6 +133,9 @@ func (s *Store) Restore(songs []music2bb.Song, fresh bool) (map[string]music2bb.
 	}
 	if fresh {
 		s.doc = newCheckpoint(s.playlistID, s.rawURL)
+		if err := s.compactLocked(); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
@@ -138,9 +152,10 @@ func (s *Store) SaveOutcome(outcome music2bb.MatchResult) error {
 	outcome = cloneOutcome(outcome)
 	outcome.Song.SourceID = outcome.Song.StableSourceID()
 	now := s.now().UTC()
-	s.doc.Songs[outcome.Song.SourceID] = checkpointSong{SourceID: outcome.Song.SourceID, Outcome: outcome, UpdatedAt: now}
+	entry := checkpointSong{SourceID: outcome.Song.SourceID, Outcome: outcome, UpdatedAt: now}
+	s.doc.Songs[outcome.Song.SourceID] = entry
 	s.doc.UpdatedAt = now
-	return writeJSON(s.checkpointPath, s.doc)
+	return appendJournal(s.journalPath, "song", entry)
 }
 
 func (s *Store) SaveDecision(outcome music2bb.MatchResult, skipped bool) error {
@@ -174,9 +189,10 @@ func (s *Store) SaveDecision(outcome music2bb.MatchResult, skipped bool) error {
 	if skipped {
 		outcome.Video, outcome.HasSelection, outcome.Matched = nil, false, false
 	}
-	s.doc.Songs[sourceID] = checkpointSong{SourceID: sourceID, Outcome: outcome, ManualDecision: true, UpdatedAt: now}
+	entry := checkpointSong{SourceID: sourceID, Outcome: outcome, ManualDecision: true, UpdatedAt: now}
+	s.doc.Songs[sourceID] = entry
 	s.doc.UpdatedAt = now
-	return writeJSON(s.checkpointPath, s.doc)
+	return appendJournal(s.journalPath, "song", entry)
 }
 
 func (s *Store) RemoveDecision(song music2bb.Song) error {
@@ -194,7 +210,7 @@ func (s *Store) RemoveDecision(song music2bb.Song) error {
 	}
 	delete(s.doc.Songs, sourceID)
 	s.doc.UpdatedAt = s.now().UTC()
-	return writeJSON(s.checkpointPath, s.doc)
+	return appendJournal(s.journalPath, "delete_song", sourceID)
 }
 
 func (s *Store) SuccessfulWrites(favoriteID int64) (map[string]struct{}, error) {
@@ -238,15 +254,11 @@ func (s *Store) SaveWriteReceipt(item music2bb.WriteReceipt) error {
 		receipt.Failed = make(map[string]failedReceipt)
 	}
 	now := s.now().UTC()
-	if item.Succeeded {
-		receipt.Succeeded[item.BVID] = now
-		delete(receipt.Failed, item.BVID)
-	} else {
-		receipt.Failed[item.BVID] = failedReceipt{Reason: item.Reason, UpdatedAt: now}
-	}
+	delta := writeDelta{FavoriteID: item.FavoriteID, BVID: strings.TrimSpace(item.BVID), Succeeded: item.Succeeded, Reason: item.Reason, UpdatedAt: now}
+	applyWriteDelta(&receipt, delta)
 	s.doc.Writes[key] = receipt
 	s.doc.UpdatedAt = now
-	return writeJSON(s.checkpointPath, s.doc)
+	return appendJournal(s.journalPath, "write", delta)
 }
 
 func (s *Store) load() error {
@@ -257,24 +269,187 @@ func (s *Store) load() error {
 	payload, err := os.ReadFile(s.checkpointPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		s.doc = newCheckpoint(s.playlistID, s.rawURL)
+	} else if err != nil {
+		s.loadErr = err
+		return err
+	} else {
+		var doc checkpoint
+		if err := decodeJSON(payload, &doc); err != nil || doc.Version != version || doc.PlaylistID != s.playlistID || doc.Songs == nil {
+			if err == nil {
+				err = errors.New("schema or playlist identity mismatch")
+			}
+			s.loadErr = fmt.Errorf("conversion checkpoint %s is corrupt; original file preserved: %w", s.checkpointPath, err)
+			return s.loadErr
+		}
+		s.doc = doc
+	}
+	if s.doc.Writes == nil {
+		s.doc.Writes = make(map[string]writeReceipt)
+	}
+	if err := replayJournal(s.journalPath, s.applyJournalEntry); err != nil {
+		s.loadErr = fmt.Errorf("conversion journal %s is corrupt; original file preserved: %w", s.journalPath, err)
+		return s.loadErr
+	}
+	return nil
+}
+
+func (s *Store) applyJournalEntry(kind string, data json.RawMessage) error {
+	switch kind {
+	case "song":
+		var entry checkpointSong
+		if err := json.Unmarshal(data, &entry); err != nil {
+			return err
+		}
+		if entry.SourceID == "" || entry.UpdatedAt.IsZero() {
+			return errors.New("invalid song entry")
+		}
+		s.doc.Songs[entry.SourceID] = entry
+		s.doc.UpdatedAt = entry.UpdatedAt
+	case "delete_song":
+		var sourceID string
+		if err := json.Unmarshal(data, &sourceID); err != nil {
+			return err
+		}
+		if sourceID == "" {
+			return errors.New("invalid deleted song")
+		}
+		delete(s.doc.Songs, sourceID)
+	case "write":
+		var delta writeDelta
+		if err := json.Unmarshal(data, &delta); err != nil {
+			return err
+		}
+		if delta.FavoriteID <= 0 || strings.TrimSpace(delta.BVID) == "" || delta.UpdatedAt.IsZero() {
+			return errors.New("invalid write receipt")
+		}
+		key := fmt.Sprint(delta.FavoriteID)
+		receipt := s.doc.Writes[key]
+		if receipt.FavoriteID == 0 {
+			receipt = writeReceipt{FavoriteID: delta.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedReceipt)}
+		}
+		applyWriteDelta(&receipt, delta)
+		s.doc.Writes[key] = receipt
+		s.doc.UpdatedAt = delta.UpdatedAt
+	default:
+		return fmt.Errorf("unknown journal entry %q", kind)
+	}
+	return nil
+}
+
+func applyWriteDelta(receipt *writeReceipt, delta writeDelta) {
+	if receipt.Succeeded == nil {
+		receipt.Succeeded = make(map[string]time.Time)
+	}
+	if receipt.Failed == nil {
+		receipt.Failed = make(map[string]failedReceipt)
+	}
+	if delta.Succeeded {
+		receipt.Succeeded[delta.BVID] = delta.UpdatedAt
+		delete(receipt.Failed, delta.BVID)
+	} else {
+		receipt.Failed[delta.BVID] = failedReceipt{Reason: delta.Reason, UpdatedAt: delta.UpdatedAt}
+	}
+}
+
+// Compact commits the current journal state to the compatible v1 snapshot.
+func (s *Store) Compact() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	return s.compactLocked()
+}
+
+func (s *Store) compactLocked() error {
+	if err := writeJSON(s.checkpointPath, s.doc); err != nil {
+		return err
+	}
+	return clearJournal(s.journalPath)
+}
+
+const maxJournalEntryBytes = 16 << 20
+
+type journalEntry struct {
+	Kind string          `json:"kind"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+func appendJournal(filename, kind string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxJournalEntryBytes {
+		return fmt.Errorf("journal entry exceeds %d bytes", maxJournalEntryBytes)
+	}
+	payload, err := json.Marshal(journalEntry{Kind: kind, Data: data})
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	if err := os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(payload); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+func replayJournal(filename string, apply func(string, json.RawMessage) error) error {
+	file, err := os.Open(filename)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		s.loadErr = err
 		return err
 	}
-	var doc checkpoint
-	if err := decodeJSON(payload, &doc); err != nil || doc.Version != version || doc.PlaylistID != s.playlistID || doc.Songs == nil {
-		if err == nil {
-			err = errors.New("schema or playlist identity mismatch")
+	defer file.Close()
+	reader := bufio.NewReader(file)
+	for line := 1; ; line++ {
+		payload, readErr := reader.ReadBytes('\n')
+		if errors.Is(readErr, io.EOF) && len(bytes.TrimSpace(payload)) == 0 {
+			return nil
 		}
-		s.loadErr = fmt.Errorf("conversion checkpoint %s is corrupt; original file preserved: %w", s.checkpointPath, err)
-		return s.loadErr
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+		if len(payload) > maxJournalEntryBytes {
+			return fmt.Errorf("journal line %d exceeds %d bytes", line, maxJournalEntryBytes)
+		}
+		var entry journalEntry
+		if err := json.Unmarshal(payload, &entry); err != nil || entry.Kind == "" {
+			if err == nil {
+				err = errors.New("entry kind is empty")
+			}
+			return fmt.Errorf("decode journal line %d: %w", line, err)
+		}
+		if err := apply(entry.Kind, entry.Data); err != nil {
+			return fmt.Errorf("apply journal line %d: %w", line, err)
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
 	}
-	if doc.Writes == nil {
-		doc.Writes = make(map[string]writeReceipt)
+}
+
+func clearJournal(filename string) error {
+	if err := os.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	s.doc = doc
 	return nil
 }
 

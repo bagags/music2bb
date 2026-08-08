@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
@@ -16,44 +17,121 @@ import (
 	"gioui.org/widget/material"
 )
 
-var (
-	colorPanel  = color.NRGBA{R: 22, G: 27, B: 34, A: 255}
-	colorPanel2 = color.NRGBA{R: 33, G: 38, B: 45, A: 255}
-	colorBorder = color.NRGBA{R: 48, G: 54, B: 61, A: 255}
-	colorMuted  = color.NRGBA{R: 139, G: 148, B: 158, A: 255}
-	colorAccent = color.NRGBA{R: 63, G: 185, B: 80, A: 255}
-	colorWarn   = color.NRGBA{R: 210, G: 153, B: 34, A: 255}
-	colorDanger = color.NRGBA{R: 248, G: 81, B: 73, A: 255}
-)
-
 func (a *App) layout(gtx layout.Context) layout.Dimensions {
-	paint.Fill(gtx.Ops, a.theme.Palette.Bg)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(a.layoutHeader),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !a.busy && a.lastError == "" {
-				return layout.Dimensions{}
-			}
-			return a.layoutOperationBanner(gtx)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(960)) {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(unit.Dp(190))
-						gtx.Constraints.Max.X = gtx.Constraints.Min.X
-						return a.layoutSideNav(gtx)
-					}),
+	content := func(gtx layout.Context) layout.Dimensions {
+		paint.Fill(gtx.Ops, colorBackground)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(a.layoutHeader),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !a.busy && a.lastError == "" {
+					return layout.Dimensions{}
+				}
+				return a.layoutOperationBanner(gtx)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(1040)) {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Dp(unit.Dp(224))
+							gtx.Constraints.Max.X = gtx.Constraints.Min.X
+							return a.layoutSideNav(gtx)
+						}),
+						layout.Flexed(1, a.layoutPage),
+					)
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(a.layoutTopNav),
 					layout.Flexed(1, a.layoutPage),
 				)
+			}),
+			layout.Rigid(a.layoutStatusBar),
+		)
+	}
+	if a.dialogMessage != "" && !gtx.Now.Before(a.dialogUntil) {
+		a.dialogTitle, a.dialogMessage = "", ""
+	}
+	if !a.dialogUntil.IsZero() && gtx.Now.Before(a.dialogUntil) {
+		gtx.Execute(op.InvalidateCmd{At: a.dialogUntil})
+	}
+	if a.dialogMessage == "" && !a.themePickerOpen {
+		return content(gtx)
+	}
+	children := []layout.StackChild{layout.Expanded(content)}
+	if a.dialogMessage != "" {
+		children = append(children, layout.Stacked(a.layoutDialog))
+	}
+	if a.themePickerOpen {
+		children = append(children, layout.Stacked(a.layoutThemePicker))
+	}
+	return layout.Stack{}.Layout(gtx, children...)
+}
+
+func (a *App) layoutDialog(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
+	return layout.N.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			maxWidth := gtx.Dp(unit.Dp(420))
+			if gtx.Constraints.Max.X > maxWidth {
+				gtx.Constraints.Max.X = maxWidth
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(a.layoutTopNav),
-				layout.Flexed(1, a.layoutPage),
-			)
-		}),
-		layout.Rigid(a.layoutStatusBar),
-	)
+			return roundedSurface(gtx, colorSurfaceContainer, unit.Dp(18), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(16), Right: unit.Dp(20), Bottom: unit.Dp(16), Left: unit.Dp(20)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.sectionTitle(gtx, a.dialogTitle, "") }),
+						layout.Rigid(spacer(10)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.label(gtx, a.dialogMessage, true) }),
+					)
+				})
+			})
+		})
+	})
+}
+
+func (a *App) layoutThemePicker(gtx layout.Context) layout.Dimensions {
+	paint.Fill(gtx.Ops, color.NRGBA{A: 110})
+	gtx.Constraints.Min = image.Point{}
+	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if max := gtx.Dp(unit.Dp(480)); gtx.Constraints.Max.X > max {
+			gtx.Constraints.Max.X = max
+		}
+		return roundedSurface(gtx, colorSurfaceContainer, unit.Dp(24), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(24), Right: unit.Dp(24), Bottom: unit.Dp(20), Left: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.sectionTitle(gtx, "主题外观", "选择显示模式或调整本次会话的主色")
+					}),
+					layout.Rigid(spacer(12)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.enumGroup(gtx, "显示模式", &a.themeMode, []enumOption{{"system", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}})
+					}),
+					layout.Rigid(spacer(12)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.themeSlider(gtx, "R", &a.themeRed, color.NRGBA{R: 255, A: 255})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.themeSlider(gtx, "G", &a.themeGreen, color.NRGBA{G: 220, A: 255})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.themeSlider(gtx, "B", &a.themeBlue, color.NRGBA{B: 255, A: 255})
+					}),
+					layout.Rigid(spacer(12)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.editor(gtx, &a.themeColor, "#6750A4") }),
+							layout.Rigid(spacerH(8)),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return a.md3Button(gtx, &a.applyTheme, "应用", buttonFilled)
+							}),
+						)
+					}),
+					layout.Rigid(spacer(12)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.md3Button(gtx, &a.closeThemePicker, "关闭", buttonText)
+					}),
+				)
+			})
+		})
+	})
 }
 
 func (a *App) layoutOperationBanner(gtx layout.Context) layout.Dimensions {
@@ -66,8 +144,8 @@ func (a *App) layoutOperationBanner(gtx layout.Context) layout.Dimensions {
 	if a.telemetry.Total == 0 {
 		progress = a.progress
 	}
-	return background(gtx, colorPanel2, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(10), Right: unit.Dp(16), Bottom: unit.Dp(10), Left: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return background(gtx, colorSurfaceContainer, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(12), Right: unit.Dp(24), Bottom: unit.Dp(12), Left: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -90,7 +168,7 @@ func (a *App) layoutOperationBanner(gtx layout.Context) layout.Dimensions {
 							if !a.busy {
 								return layout.Dimensions{}
 							}
-							return material.Button(a.theme, &a.cancelOp, "取消").Layout(gtx)
+							return a.md3Button(gtx, &a.cancelOp, "取消", buttonText)
 						}),
 					)
 				}),
@@ -151,19 +229,19 @@ func (a *App) layoutTelemetryMetrics(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutHeader(gtx layout.Context) layout.Dimensions {
-	return background(gtx, colorPanel, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return background(gtx, colorSurface, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(14), Right: unit.Dp(24), Bottom: unit.Dp(14), Left: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							title := material.H5(a.theme, "music2bb Desktop")
-							title.Color = colorAccent
+							title := material.H6(a.theme, "music2bb")
+							title.Color = colorOnSurface
 							return title.Layout(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							label := material.Caption(a.theme, "在线歌单 → Bilibili 收藏夹 · 原生跨平台桌面工作区")
-							label.Color = colorMuted
+							label := material.Caption(a.theme, "歌单转换工作区")
+							label.Color = colorOnSurfaceVariant
 							return label.Layout(gtx)
 						}),
 					)
@@ -172,9 +250,13 @@ func (a *App) layoutHeader(gtx layout.Context) layout.Dimensions {
 					if a.busy {
 						return material.Loader(a.theme).Layout(gtx)
 					}
-					label := material.Caption(a.theme, "v"+a.version)
-					label.Color = colorMuted
-					return label.Layout(gtx)
+					return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(6), Right: unit.Dp(10), Bottom: unit.Dp(6), Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							label := material.Caption(a.theme, "v"+a.version)
+							label.Color = colorOnSurfaceVariant
+							return label.Layout(gtx)
+						})
+					})
 				}),
 			)
 		})
@@ -182,11 +264,24 @@ func (a *App) layoutHeader(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutSideNav(gtx layout.Context) layout.Dimensions {
-	return background(gtx, colorPanel, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(12), Right: unit.Dp(10), Bottom: unit.Dp(12), Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 6)
+	return background(gtx, colorSurfaceLow, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(16), Right: unit.Dp(12), Bottom: unit.Dp(16), Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 8)
 			for i, title := range []string{"转换工作区", "账号", "收藏夹", "Chromium", "缓存与恢复", "关于"} {
 				i, title := i, title
+				if i == 0 || i == 3 {
+					section := "转换任务"
+					if i == 3 {
+						section = "设置与维护"
+					}
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(14), Right: unit.Dp(16), Bottom: unit.Dp(8), Left: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							label := material.Caption(a.theme, section)
+							label.Color = colorPrimary
+							return label.Layout(gtx)
+						})
+					}))
+				}
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.navButton(gtx, i, title) }))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -195,30 +290,34 @@ func (a *App) layoutSideNav(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutTopNav(gtx layout.Context) layout.Dimensions {
-	return background(gtx, colorPanel, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, 6)
-		for i, title := range []string{"转换", "账号", "收藏夹", "浏览器", "缓存", "关于"} {
-			i, title := i, title
-			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.navButton(gtx, i, title) }))
-		}
-		return layout.Flex{}.Layout(gtx, children...)
+	return background(gtx, colorSurfaceLow, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 6)
+			for i, title := range []string{"转换", "账号", "收藏夹", "浏览器", "缓存", "关于"} {
+				i, title := i, title
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.navButton(gtx, i, title) }))
+			}
+			return layout.Flex{}.Layout(gtx, children...)
+		})
 	})
 }
 
 func (a *App) navButton(gtx layout.Context, index int, title string) layout.Dimensions {
 	button := material.Button(a.theme, &a.nav[index], title)
-	button.Background = colorPanel
+	button.Background = colorSurfaceContainer
+	button.Color = colorOnSurfaceVariant
+	button.CornerRadius = unit.Dp(20)
 	if a.activeTab == index {
-		button.Background = colorPanel2
-		button.Color = colorAccent
+		button.Background = colorSecondaryCont
+		button.Color = colorOnSecondaryCont
 	}
-	button.Inset = layout.UniformInset(unit.Dp(10))
-	return button.Layout(gtx)
+	button.Inset = layout.Inset{Top: unit.Dp(12), Right: unit.Dp(16), Bottom: unit.Dp(12), Left: unit.Dp(16)}
+	return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, button.Layout)
 }
 
 func (a *App) layoutPage(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
-	return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(24), Right: unit.Dp(28), Bottom: unit.Dp(24), Left: unit.Dp(28)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		switch a.activeTab {
 		case tabAccount:
 			return a.layoutAccount(gtx)
@@ -237,8 +336,8 @@ func (a *App) layoutPage(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutStatusBar(gtx layout.Context) layout.Dimensions {
-	return background(gtx, colorPanel, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(7), Right: unit.Dp(14), Bottom: unit.Dp(7), Left: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return background(gtx, colorSurfaceLow, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(8), Right: unit.Dp(24), Bottom: unit.Dp(8), Left: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					text := a.status
@@ -270,8 +369,8 @@ func background(gtx layout.Context, bg color.NRGBA, content layout.Widget) layou
 }
 
 func (a *App) card(gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return background(gtx, colorPanel, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(unit.Dp(14)).Layout(gtx, content)
+	return roundedSurface(gtx, colorSurfaceContainer, unit.Dp(18), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(20)).Layout(gtx, content)
 	})
 }
 
@@ -279,7 +378,7 @@ func (a *App) sectionTitle(gtx layout.Context, title, subtitle string) layout.Di
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := material.H6(a.theme, title)
-			label.Color = colorAccent
+			label.Color = colorOnSurface
 			return label.Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -294,9 +393,23 @@ func (a *App) sectionTitle(gtx layout.Context, title, subtitle string) layout.Di
 }
 
 func (a *App) editor(gtx layout.Context, editor *widget.Editor, hint string) layout.Dimensions {
-	return a.card(gtx, func(gtx layout.Context) layout.Dimensions {
-		style := material.Editor(a.theme, editor, hint)
-		return style.Layout(gtx)
+	border := colorOutline
+	if gtx.Focused(editor) {
+		border = colorPrimary
+	}
+	if editor.SingleLine {
+		minHeight := gtx.Dp(unit.Dp(44))
+		if gtx.Constraints.Max.Y >= minHeight {
+			gtx.Constraints.Min.Y = minHeight
+		}
+	}
+	return roundedSurface(gtx, colorSurfaceHigh, unit.Dp(12), border, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(10), Right: unit.Dp(16), Bottom: unit.Dp(10), Left: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			style := material.Editor(a.theme, editor, hint)
+			style.HintColor = colorOnSurfaceVariant
+			return style.Layout(gtx)
+		})
 	})
 }
 

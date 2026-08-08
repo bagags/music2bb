@@ -40,8 +40,8 @@ func main() {
 		window := new(app.Window)
 		window.Option(
 			app.Title("music2bb Desktop"),
-			app.Size(unit.Dp(1180), unit.Dp(760)),
-			app.MinSize(unit.Dp(860), unit.Dp(560)),
+			app.Size(unit.Dp(1240), unit.Dp(800)),
+			app.MinSize(unit.Dp(900), unit.Dp(600)),
 		)
 		gui := ui.New(window, engine, version)
 		if err := gui.Run(); err != nil {
