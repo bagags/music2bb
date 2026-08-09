@@ -10,6 +10,8 @@
 /w-up.txt
 *.exe
 
+/tmp/
+
 # ML experiment artifacts
 /experiments/match-ranker/.venv/
 /experiments/match-ranker/data/
