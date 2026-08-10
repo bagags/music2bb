@@ -313,3 +313,158 @@ func TestLegacyV1CheckpointWithoutWritesRemainsReadable(t *testing.T) {
 		t.Fatalf("legacy receipts = %#v, %v", receipts, err)
 	}
 }
+
+func TestV1StateMigratesToTargetScopedV2AndIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	rawURL := "https://music.example/migrate"
+	state := newConversionStateForTarget(root, music2bb.TargetBilibili, rawURL, time.Now)
+	song := music2bb.Song{Name: "Manual", SourceID: "source:manual"}
+	video := music2bb.Video{BVID: "BV-manual", AID: 42, Tags: []string{"tag"}}
+	now := time.Now().UTC()
+	legacyFingerprint := matchFingerprint{Mode: music2bb.MatchModeStandard, Profile: music2bb.KeywordProfileDefault, SHA256: "sha"}
+	legacy := conversionCheckpoint{
+		Version: 1, PlaylistID: state.playlistID, SourceURL: rawURL, UpdatedAt: now,
+		MatchFingerprint: &legacyFingerprint,
+		Songs:            map[string]checkpointSong{song.SourceID: {SourceID: song.SourceID, Outcome: music2bb.MatchResult{Song: song, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}, ManualDecision: true, UpdatedAt: now}},
+		Writes:           map[string]favoriteWriteReceipt{"9": {FavoriteID: 9, Succeeded: map[string]time.Time{"BV-manual": now}}},
+	}
+	if err := writeStateJSON(state.legacyCheckpointPath, legacy); err != nil {
+		t.Fatal(err)
+	}
+	decision := manualDecision{Version: 1, SourceID: song.SourceID, Kind: "select", Video: &video, UpdatedAt: now}
+	legacyDecision := filepath.Join(state.legacyDecisionsDir, filepath.Base(state.decisionPath(song.SourceID)))
+	if err := writeStateJSON(legacyDecision, decision); err != nil {
+		t.Fatal(err)
+	}
+	state.setMatchFingerprint(legacyFingerprint)
+	restored, err := state.restore([]music2bb.Song{song}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored[song.SourceID]; got.Video == nil || got.Video.BVID != video.BVID || !got.ManualOverride {
+		t.Fatalf("restored = %#v", got)
+	}
+	if _, err := os.Stat(state.legacyCheckpointPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy checkpoint remains: %v", err)
+	}
+	if _, err := os.Stat(legacyDecision); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy decision remains: %v", err)
+	}
+	payload, err := os.ReadFile(state.checkpointPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated conversionCheckpoint
+	if err := decodeStateJSON(payload, &migrated); err != nil || migrated.Version != 2 || migrated.Target != music2bb.TargetBilibili {
+		t.Fatalf("migrated = %#v, %v", migrated, err)
+	}
+	reloaded := newConversionStateForTarget(root, music2bb.TargetBilibili, rawURL, time.Now)
+	reloaded.setMatchFingerprint(legacyFingerprint)
+	if _, err := reloaded.restore([]music2bb.Song{song}, false); err != nil {
+		t.Fatalf("idempotent restore: %v", err)
+	}
+}
+
+func TestV1MigrationPreservesReusableAutomaticOutcomeFingerprint(t *testing.T) {
+	root := t.TempDir()
+	rawURL := "https://music.example/migrate-automatic"
+	state := newConversionStateForTarget(root, music2bb.TargetBilibili, rawURL, time.Now)
+	song := music2bb.Song{Name: "Automatic", SourceID: "source:automatic"}
+	video := music2bb.Video{BVID: "BV-automatic", AID: 42}
+	now := time.Now().UTC()
+	fingerprint := matchFingerprint{Mode: music2bb.MatchModeStandard, Profile: music2bb.KeywordProfileDefault, SHA256: "unchanged-sha"}
+	type legacySong struct {
+		SourceID  string               `json:"sourceID"`
+		Outcome   music2bb.MatchResult `json:"outcome"`
+		UpdatedAt time.Time            `json:"updatedAt"`
+	}
+	type legacyReceipt struct {
+		FavoriteID int64                `json:"favoriteID"`
+		Succeeded  map[string]time.Time `json:"succeeded"`
+	}
+	legacy := struct {
+		Version          int                      `json:"version"`
+		PlaylistID       string                   `json:"playlistID"`
+		SourceURL        string                   `json:"sourceURL"`
+		UpdatedAt        time.Time                `json:"updatedAt"`
+		MatchFingerprint *matchFingerprint        `json:"matchFingerprint"`
+		Songs            map[string]legacySong    `json:"songs"`
+		Writes           map[string]legacyReceipt `json:"writes"`
+	}{
+		Version: 1, PlaylistID: state.playlistID, SourceURL: rawURL, UpdatedAt: now, MatchFingerprint: &fingerprint,
+		Songs:  map[string]legacySong{song.SourceID: {SourceID: song.SourceID, Outcome: music2bb.MatchResult{Song: song, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}, UpdatedAt: now}},
+		Writes: map[string]legacyReceipt{"9": {FavoriteID: 9, Succeeded: map[string]time.Time{"BV-written": now}}},
+	}
+	if err := writeStateJSON(state.legacyCheckpointPath, legacy); err != nil {
+		t.Fatal(err)
+	}
+	state.setMatchFingerprint(fingerprint)
+	restored, err := state.restore([]music2bb.Song{song}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored[song.SourceID]; got.Video == nil || got.Video.BVID != video.BVID {
+		t.Fatalf("automatic outcome was not restored: %#v", got)
+	}
+	payload, err := os.ReadFile(state.checkpointPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated conversionCheckpointWire
+	if err := decodeStateJSON(payload, &migrated); err != nil {
+		t.Fatal(err)
+	}
+	if migrated.MatchFingerprint == nil || migrated.MatchFingerprint.Target != music2bb.TargetBilibili || migrated.MatchFingerprint.SHA256 != fingerprint.SHA256 {
+		t.Fatalf("migrated fingerprint = %#v", migrated.MatchFingerprint)
+	}
+}
+
+func TestV2TargetStateIsIsolated(t *testing.T) {
+	root := t.TempDir()
+	rawURL := "https://music.example/same"
+	song := music2bb.Song{Name: "Song", SourceID: "same-song"}
+	video := music2bb.Video{BVID: "same-item"}
+	bili := newConversionStateForTarget(root, music2bb.TargetBilibili, rawURL, time.Now)
+	other := newConversionStateForTarget(root, music2bb.TargetPlatform("synthetic"), rawURL, time.Now)
+	if err := bili.saveDecision(music2bb.MatchResult{Song: song, Video: &video, HasSelection: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bili.saveWriteSuccess(7, video.BVID); err != nil {
+		t.Fatal(err)
+	}
+	if restored, err := other.restore([]music2bb.Song{song}, false); err != nil || len(restored) != 0 {
+		t.Fatalf("cross-target decisions = %#v, %v", restored, err)
+	}
+	if writes, err := other.successfulWrites(7); err != nil || len(writes) != 0 {
+		t.Fatalf("cross-target writes = %#v, %v", writes, err)
+	}
+}
+
+func TestV2DocumentsUseGenericTargetIdentity(t *testing.T) {
+	root := t.TempDir()
+	state := newConversionStateForTarget(root, music2bb.TargetBilibili, "https://music.example/schema", time.Now)
+	state.setMatchFingerprint(matchFingerprint{Mode: music2bb.MatchModeStandard, Profile: music2bb.KeywordProfileDefault, SHA256: "sha"})
+	song := music2bb.Song{Name: "Song", SourceID: "source:schema"}
+	video := music2bb.Video{BVID: "BV-schema", AID: 12, Uploader: "creator"}
+	if err := state.saveOutcome(music2bb.MatchResult{Song: song, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.saveWriteSuccess(9, video.BVID); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(state.checkpointPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, required := range []string{`"target": "bilibili"`, `"targetOutcome"`, `"item"`, `"id": "BV-schema"`, `"nativeID": "12"`, `"creator": "creator"`, `"collectionID": "9"`} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("checkpoint missing %s:\n%s", required, text)
+		}
+	}
+	for _, legacy := range []string{`"BVID"`, `"Uploader"`, `"favoriteID"`} {
+		if strings.Contains(text, legacy) {
+			t.Fatalf("checkpoint retained legacy field %s:\n%s", legacy, text)
+		}
+	}
+}

@@ -30,6 +30,8 @@ type Error struct {
 	Err            error
 	RiskReason     RiskControlReason
 	SearchIdentity SearchIdentity
+	// Platform identifies the target for target-neutral operations.
+	Platform TargetPlatform
 }
 
 func (e *Error) Error() string {
@@ -53,6 +55,7 @@ type BatchError struct {
 	Failures       []ItemFailure
 	HaltReason     RiskControlReason
 	SearchIdentity SearchIdentity
+	Platform       TargetPlatform
 }
 
 func (e *BatchError) Error() string {
@@ -90,6 +93,7 @@ func wrapError(err error) error {
 			Err:            operation.Err,
 			RiskReason:     RiskControlReason(operation.RiskReason),
 			SearchIdentity: SearchIdentity(operation.SearchIdentity),
+			Platform:       TargetPlatform(operation.Platform),
 		}
 	}
 	var batch *service.BatchError
@@ -101,6 +105,7 @@ func wrapError(err error) error {
 		return &BatchError{
 			Category: categoryFromService(batch.Category), Failures: failures,
 			HaltReason: RiskControlReason(batch.HaltReason), SearchIdentity: SearchIdentity(batch.SearchIdentity),
+			Platform: TargetPlatform(batch.Platform),
 		}
 	}
 	return &Error{Category: ErrorInternal, Err: err}

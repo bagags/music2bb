@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -101,6 +102,57 @@ func (m *Matcher) ResolveMatchStrategy(mode service.MatchMode, profile service.K
 	return &Matcher{
 		mode: mode, weights: normalized, profile: snapshot,
 	}, nil
+}
+
+// ResolveTargetStrategy exposes the same immutable scorer over neutral target
+// items. The legacy video scorer remains as a compatibility wrapper.
+func (m *Matcher) ResolveTargetStrategy(mode service.MatchMode, profile service.KeywordProfile, custom *service.MatchWeights) (service.TargetMatchStrategy, error) {
+	resolved, err := m.ResolveMatchStrategy(mode, profile, custom)
+	if err != nil {
+		return nil, err
+	}
+	return targetMatcher{legacy: resolved}, nil
+}
+
+type targetMatcher struct{ legacy service.MatchStrategy }
+
+func (m targetMatcher) QueryPhases(song model.Song) []service.QueryPhase {
+	return m.legacy.QueryPhases(song)
+}
+func (m targetMatcher) Rank(song model.Song, items []service.TargetItem, total int) []service.TargetMatchResult {
+	videos := make([]model.Video, len(items))
+	for index, item := range items {
+		aid, _ := strconv.ParseInt(item.NativeID, 10, 64)
+		videos[index] = model.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
+	}
+	legacy := m.legacy.Rank(song, videos, total)
+	result := make([]service.TargetMatchResult, len(legacy))
+	for index, value := range legacy {
+		converted := service.TargetMatchResult{Song: value.Song, Score: value.Score, TitleScore: value.TitleScore, ArtistScore: value.ArtistScore, PreferenceScore: value.PreferenceScore, PopularityScore: value.PopularityScore, CreatorScore: value.UploaderScore, Matched: value.Matched, ManualOverride: value.ManualOverride, ReviewReason: value.ReviewReason}
+		if value.Video != nil {
+			native := ""
+			if value.Video.AID != 0 {
+				native = strconv.FormatInt(value.Video.AID, 10)
+			}
+			item := service.TargetItem{Platform: service.TargetBilibili, ID: value.Video.BVID, NativeID: native, Title: value.Video.Title, Creator: value.Video.Uploader, Duration: value.Video.Duration, PlayCount: value.Video.PlayCount, FavoriteCount: value.Video.FavoriteCount, DanmakuCount: value.Video.DanmakuCount, Description: value.Video.Description, Tags: append([]string(nil), value.Video.Tags...), IsVerified: value.Video.IsVerified}
+			converted.Item = &item
+		}
+		result[index] = converted
+	}
+	return result
+}
+func (m targetMatcher) Decide(song model.Song, ranked []service.TargetMatchResult, final bool) service.MatchDecision {
+	legacy := make([]model.MatchResult, len(ranked))
+	for index, value := range ranked {
+		converted := model.MatchResult{Song: value.Song, Score: value.Score, TitleScore: value.TitleScore, ArtistScore: value.ArtistScore, PreferenceScore: value.PreferenceScore, PopularityScore: value.PopularityScore, UploaderScore: value.CreatorScore, Matched: value.Matched, ManualOverride: value.ManualOverride, ReviewReason: value.ReviewReason}
+		if value.Item != nil {
+			aid, _ := strconv.ParseInt(value.Item.NativeID, 10, 64)
+			video := model.Video{BVID: value.Item.ID, AID: aid, Title: value.Item.Title, Uploader: value.Item.Creator, Duration: value.Item.Duration, PlayCount: value.Item.PlayCount, FavoriteCount: value.Item.FavoriteCount, DanmakuCount: value.Item.DanmakuCount, Description: value.Item.Description, Tags: append([]string(nil), value.Item.Tags...), IsVerified: value.Item.IsVerified}
+			converted.Video = &video
+		}
+		legacy[index] = converted
+	}
+	return m.legacy.Decide(song, legacy, final)
 }
 
 // ResolveKeywordProfile validates, compiles, and caches one immutable profile.

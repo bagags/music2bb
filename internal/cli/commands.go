@@ -121,6 +121,102 @@ func (a *App) runFavorites(ctx context.Context, args []string) int {
 	}
 }
 
+func (a *App) runCollections(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(a.IO.Err, "用法: music2bb collections list|create [--target bilibili]")
+		return ExitInvalidInput
+	}
+	set := newFlagSet("collections "+args[0], a.IO.Err)
+	target := music2bb.TargetBilibili
+	var intro, configDir string
+	var public bool
+	set.Var((*targetPlatformValue)(&target), "target", "目标平台")
+	set.StringVar(&configDir, "config-dir", "", "配置目录")
+	if args[0] == "create" {
+		set.StringVar(&intro, "intro", "", "集合简介")
+		set.BoolVar(&public, "public", false, "设为公开可见")
+	}
+	values := map[string]bool{"--target": true, "--config-dir": true, "--intro": true}
+	if err := set.Parse(interspersed(args[1:], values)); err != nil {
+		if err == flag.ErrHelp {
+			return ExitSuccess
+		}
+		return ExitInvalidInput
+	}
+	if target != music2bb.TargetBilibili {
+		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", target)
+		return ExitInvalidInput
+	}
+	if _, err := a.Backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: a.IO.Interactive}, a.observer(false)); err != nil {
+		fmt.Fprintf(a.IO.Err, "登录失败: %v\n", err)
+		return exitFor(err)
+	}
+	switch args[0] {
+	case "list":
+		if set.NArg() != 0 {
+			return ExitInvalidInput
+		}
+		if provider, ok := a.Backend.(interface {
+			Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+		}); ok {
+			handle, err := provider.Target(target)
+			if err != nil {
+				fmt.Fprintf(a.IO.Err, "获取集合失败: %v\n", err)
+				return exitFor(err)
+			}
+			collections, err := handle.ListCollections(ctx)
+			if err != nil {
+				fmt.Fprintf(a.IO.Err, "获取集合失败: %v\n", err)
+				return exitFor(err)
+			}
+			for _, collection := range collections {
+				fmt.Fprintf(a.IO.Out, "%s\t%s\t%d\n", collection.ID, collection.Title, collection.ItemCount)
+			}
+			return ExitSuccess
+		}
+		favorites, err := a.Backend.ListFavorites(ctx)
+		if err != nil {
+			fmt.Fprintf(a.IO.Err, "获取集合失败: %v\n", err)
+			return exitFor(err)
+		}
+		for _, favorite := range favorites {
+			fmt.Fprintf(a.IO.Out, "%d\t%s\t%d\n", favorite.ID, favorite.Title, favorite.MediaCount)
+		}
+		return ExitSuccess
+	case "create":
+		if set.NArg() != 1 || strings.TrimSpace(set.Arg(0)) == "" {
+			fmt.Fprintln(a.IO.Err, "用法: music2bb collections create <name> [--target bilibili] [--intro TEXT] [--public]")
+			return ExitInvalidInput
+		}
+		if provider, ok := a.Backend.(interface {
+			Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+		}); ok {
+			handle, err := provider.Target(target)
+			if err != nil {
+				fmt.Fprintf(a.IO.Err, "创建集合失败: %v\n", err)
+				return exitFor(err)
+			}
+			collection, err := handle.CreateCollection(ctx, music2bb.CreateCollectionRequest{Title: strings.TrimSpace(set.Arg(0)), Intro: intro, Private: !public})
+			if err != nil {
+				fmt.Fprintf(a.IO.Err, "创建集合失败: %v\n", err)
+				return exitFor(err)
+			}
+			fmt.Fprintf(a.IO.Out, "%s\t%s\n", collection.ID, collection.Title)
+			return ExitSuccess
+		}
+		favorite, err := a.Backend.CreateFavorite(ctx, music2bb.CreateFavoriteRequest{Title: strings.TrimSpace(set.Arg(0)), Intro: intro, Private: !public})
+		if err != nil {
+			fmt.Fprintf(a.IO.Err, "创建集合失败: %v\n", err)
+			return exitFor(err)
+		}
+		fmt.Fprintf(a.IO.Out, "%d\t%s\n", favorite.ID, favorite.Title)
+		return ExitSuccess
+	default:
+		fmt.Fprintf(a.IO.Err, "未知 collections 子命令: %s\n", args[0])
+		return ExitInvalidInput
+	}
+}
+
 func (a *App) runBrowser(ctx context.Context, args []string) int {
 	filtered := make([]string, 0, len(args))
 	for index := 0; index < len(args); index++ {

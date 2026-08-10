@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,10 +44,13 @@ type conversionTelemetry struct {
 }
 
 func newConversionSession(backend Backend, browser BrowserManager, rawURL string, options convertOptions, policy music2bb.BrowserPolicy) *conversionSession {
+	if options.target == "" {
+		options.target = music2bb.TargetBilibili
+	}
 	session := &conversionSession{backend: backend, browser: browser, rawURL: rawURL, options: options, policy: policy}
 	if provider, ok := backend.(interface{ PersistentStatePaths() (string, string) }); ok {
 		configDir, _ := provider.PersistentStatePaths()
-		session.state = newConversionState(configDir, rawURL, time.Now)
+		session.state = newConversionStateForTarget(configDir, options.target, rawURL, time.Now)
 	}
 	return session
 }
@@ -86,7 +90,15 @@ func (s *conversionSession) login(ctx context.Context, observer music2bb.Observe
 	if s.loggedIn {
 		return s.account, nil
 	}
-	account, err := s.backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: s.options.qrLogin}, observer)
+	var account music2bb.Account
+	var err error
+	if target := s.targetHandle(); target != nil {
+		generic, loginErr := target.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: s.options.qrLogin}, legacyTargetObserver(observer))
+		account, err = music2bb.Account{Name: generic.Name}, loginErr
+		account.ID, _ = strconv.ParseInt(generic.ID, 10, 64)
+	} else {
+		account, err = s.backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: s.options.qrLogin}, observer)
+	}
 	if err == nil {
 		s.account, s.loggedIn = account, true
 	}
@@ -254,7 +266,7 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 		SearchBudget:      s.options.searchBudget,
 		SearchCachePolicy: s.searchCachePolicy(),
 	}
-	outcomes, err := s.backend.Match(ctx, songs, baseOptions, observer)
+	outcomes, err := s.matchBackend(ctx, songs, baseOptions, observer)
 	s.addRemoteRequests(identity, outcomes)
 	if riskReasonOf(err) == "" || identity == music2bb.SearchIdentitySession || s.options.searchIdentity != "auto" {
 		if riskReasonOf(err) != "" {
@@ -291,7 +303,7 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 		fallbackOptions.Workers = 1
 		fallbackOptions.SearchIdentity = music2bb.SearchIdentitySession
 		fallbackOptions.SearchBudget = remaining
-		fallback, fallbackErr := s.backend.Match(ctx, []music2bb.Song{songs[index]}, fallbackOptions, observer)
+		fallback, fallbackErr := s.matchBackend(ctx, []music2bb.Song{songs[index]}, fallbackOptions, observer)
 		s.addRemoteRequests(music2bb.SearchIdentitySession, fallback)
 		if len(fallback) == 1 {
 			fallback[0].RemoteRequests += outcomes[index].RemoteRequests
@@ -337,7 +349,7 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 		Limit: 10, Mode: s.options.matchMode(), Profile: music2bb.KeywordProfile(s.options.keywordProfile), SearchIdentity: identity,
 		SearchCachePolicy: s.searchCachePolicy(),
 	}
-	candidates, err := s.backend.SearchCandidatesWithOptions(ctx, song, query, options)
+	candidates, err := s.searchBackend(ctx, song, query, options)
 	if riskReasonOf(err) == "" || s.options.searchIdentity != "auto" {
 		if reason := riskReasonOf(err); reason != "" {
 			s.blockWrites(reason)
@@ -349,7 +361,7 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 		return nil, loginErr
 	}
 	options.SearchIdentity = music2bb.SearchIdentitySession
-	candidates, err = s.backend.SearchCandidatesWithOptions(ctx, song, query, options)
+	candidates, err = s.searchBackend(ctx, song, query, options)
 	if reason := riskReasonOf(err); reason != "" {
 		s.blockWrites(reason)
 	}
@@ -410,10 +422,22 @@ func joinSessionErrors(primary, persistence error) error {
 }
 
 func (s *conversionSession) videoDetail(ctx context.Context, bvid string) (music2bb.Video, error) {
+	if target := s.targetHandle(); target != nil {
+		item, err := target.ItemDetail(ctx, bvid)
+		return videoFromTargetItem(item), err
+	}
 	return s.backend.VideoDetail(ctx, bvid)
 }
 
 func (s *conversionSession) favorites(ctx context.Context) ([]music2bb.Favorite, error) {
+	if target := s.targetHandle(); target != nil {
+		collections, err := target.ListCollections(ctx)
+		result := make([]music2bb.Favorite, len(collections))
+		for index, collection := range collections {
+			result[index] = favoriteFromTargetCollection(collection)
+		}
+		return result, err
+	}
 	return s.backend.ListFavorites(ctx)
 }
 
@@ -430,6 +454,10 @@ func (s *conversionSession) prepareWrite(ctx context.Context, observer music2bb.
 func (s *conversionSession) createFavorite(ctx context.Context, request music2bb.CreateFavoriteRequest) (music2bb.Favorite, error) {
 	if err := s.ensureWritesAllowed(); err != nil {
 		return music2bb.Favorite{}, err
+	}
+	if target := s.targetHandle(); target != nil {
+		collection, err := target.CreateCollection(ctx, music2bb.CreateCollectionRequest(request))
+		return favoriteFromTargetCollection(collection), err
 	}
 	return s.backend.CreateFavorite(ctx, request)
 }
@@ -490,7 +518,7 @@ func (s *conversionSession) write(ctx context.Context, favoriteID int64, outcome
 			observer.Observe(event)
 		}
 	})
-	written, writeErr := s.backend.AddToFavorite(ctx, favoriteID, pending, tracking)
+	written, writeErr := s.writeBackend(ctx, favoriteID, pending, tracking)
 	result.Succeeded = append(result.Succeeded, written.Succeeded...)
 	result.Failed = append(result.Failed, written.Failed...)
 	for _, bvid := range written.Succeeded {
@@ -520,6 +548,130 @@ func (s *conversionSession) write(ctx context.Context, favoriteID int64, outcome
 	persistenceMu.Lock()
 	defer persistenceMu.Unlock()
 	return result, joinSessionErrors(writeErr, persistenceErr)
+}
+
+func (s *conversionSession) targetHandle() *music2bb.Target {
+	provider, ok := s.backend.(interface {
+		Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+	})
+	if !ok {
+		return nil
+	}
+	target, err := provider.Target(s.options.target)
+	if err != nil {
+		return nil
+	}
+	return target
+}
+
+func (s *conversionSession) matchBackend(ctx context.Context, songs []music2bb.Song, options music2bb.MatchOptions, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
+	if target := s.targetHandle(); target != nil {
+		values, err := target.Match(ctx, songs, options, legacyTargetObserver(observer))
+		return matchResultsFromTarget(values), err
+	}
+	return s.backend.Match(ctx, songs, options, observer)
+}
+
+func (s *conversionSession) searchBackend(ctx context.Context, song music2bb.Song, query string, options music2bb.CandidateSearchOptions) ([]music2bb.MatchResult, error) {
+	if target := s.targetHandle(); target != nil {
+		values, err := target.SearchCandidatesWithOptions(ctx, song, query, options)
+		return matchResultsFromTarget(values), err
+	}
+	return s.backend.SearchCandidatesWithOptions(ctx, song, query, options)
+}
+
+func (s *conversionSession) writeBackend(ctx context.Context, favoriteID int64, outcomes []music2bb.MatchResult, observer music2bb.Observer) (music2bb.AddResult, error) {
+	if target := s.targetHandle(); target != nil {
+		values := targetResultsFromMatches(outcomes, s.options.target)
+		written, err := target.AddToCollection(ctx, strconv.FormatInt(favoriteID, 10), values, legacyTargetObserver(observer))
+		result := music2bb.AddResult{FavoriteID: favoriteID, Succeeded: append([]string(nil), written.Succeeded...), Skipped: append([]string(nil), written.Skipped...)}
+		for _, failure := range written.Failed {
+			result.Failed = append(result.Failed, music2bb.AddFailure{BVID: failure.ItemID, Reason: failure.Reason})
+		}
+		return result, err
+	}
+	return s.backend.AddToFavorite(ctx, favoriteID, outcomes, observer)
+}
+
+func matchResultsFromTarget(values []music2bb.TargetMatchResult) []music2bb.MatchResult {
+	result := make([]music2bb.MatchResult, len(values))
+	for index, value := range values {
+		result[index] = matchResultFromTarget(value)
+	}
+	return result
+}
+
+func matchResultFromTarget(value music2bb.TargetMatchResult) music2bb.MatchResult {
+	result := music2bb.MatchResult{Song: value.Song, Score: value.Score, TitleScore: value.TitleScore, ArtistScore: value.ArtistScore, PreferenceScore: value.PreferenceScore, PopularityScore: value.PopularityScore, UploaderScore: value.CreatorScore, Matched: value.Matched, HasSelection: value.HasSelection, ManualOverride: value.ManualOverride, NeedsReview: value.NeedsReview, ReviewReason: value.ReviewReason, SearchIdentity: value.SearchIdentity, SearchStatus: value.SearchStatus, RemoteRequests: value.RemoteRequests, CacheHits: value.CacheHits, RiskReason: value.RiskReason}
+	if value.Item != nil {
+		video := videoFromTargetItem(*value.Item)
+		result.Video = &video
+	}
+	if value.Failure != nil {
+		failure := *value.Failure
+		result.Failure = &failure
+	}
+	result.Candidates = matchResultsFromTarget(value.Candidates)
+	return result
+}
+
+func targetResultsFromMatches(values []music2bb.MatchResult, platform music2bb.TargetPlatform) []music2bb.TargetMatchResult {
+	result := make([]music2bb.TargetMatchResult, len(values))
+	for index, value := range values {
+		converted := music2bb.TargetMatchResult{Song: value.Song, Score: value.Score, TitleScore: value.TitleScore, ArtistScore: value.ArtistScore, PreferenceScore: value.PreferenceScore, PopularityScore: value.PopularityScore, CreatorScore: value.UploaderScore, Matched: value.Matched, HasSelection: value.HasSelection, ManualOverride: value.ManualOverride, NeedsReview: value.NeedsReview, ReviewReason: value.ReviewReason, SearchIdentity: value.SearchIdentity, SearchStatus: value.SearchStatus, RemoteRequests: value.RemoteRequests, CacheHits: value.CacheHits, RiskReason: value.RiskReason}
+		if value.Video != nil {
+			item := targetItemFromVideo(*value.Video, platform)
+			converted.Item = &item
+		}
+		if value.Failure != nil {
+			failure := *value.Failure
+			converted.Failure = &failure
+		}
+		converted.Candidates = targetResultsFromMatches(value.Candidates, platform)
+		result[index] = converted
+	}
+	return result
+}
+
+func targetItemFromVideo(video music2bb.Video, platform music2bb.TargetPlatform) music2bb.TargetItem {
+	nativeID := ""
+	if video.AID != 0 {
+		nativeID = strconv.FormatInt(video.AID, 10)
+	}
+	return music2bb.TargetItem{Platform: platform, ID: video.BVID, NativeID: nativeID, Title: video.Title, Creator: video.Uploader, Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount, DanmakuCount: video.DanmakuCount, Description: video.Description, Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified}
+}
+
+func videoFromTargetItem(item music2bb.TargetItem) music2bb.Video {
+	aid, _ := strconv.ParseInt(item.NativeID, 10, 64)
+	return music2bb.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
+}
+
+func favoriteFromTargetCollection(collection music2bb.TargetCollection) music2bb.Favorite {
+	id, _ := strconv.ParseInt(collection.ID, 10, 64)
+	return music2bb.Favorite{ID: id, Title: collection.Title, Count: collection.Count, MediaCount: collection.ItemCount}
+}
+
+func legacyTargetObserver(observer music2bb.Observer) music2bb.Observer {
+	if observer == nil {
+		return nil
+	}
+	return music2bb.ObserverFunc(func(event music2bb.ProgressEvent) {
+		if event.TargetOutcome != nil {
+			outcome := matchResultFromTarget(*event.TargetOutcome)
+			event.Outcome = &outcome
+			if outcome.HasSelection {
+				event.Match = &outcome
+			}
+		}
+		if event.Kind == music2bb.EventTargetItem && event.Operation == "write_collection" {
+			event.Kind, event.Operation = music2bb.EventVideo, "add_favorite"
+			if event.TargetWriteReceipt != nil {
+				favoriteID, _ := strconv.ParseInt(event.TargetWriteReceipt.CollectionID, 10, 64)
+				event.WriteReceipt = &music2bb.WriteReceipt{FavoriteID: favoriteID, BVID: event.TargetWriteReceipt.ItemID, Succeeded: event.TargetWriteReceipt.Succeeded, Reason: event.TargetWriteReceipt.Reason}
+			}
+		}
+		observer.Observe(event)
+	})
 }
 
 func writeReceiptKey(bvid string, succeeded bool) string {

@@ -20,6 +20,8 @@ type convertOptions struct {
 	keywordProfile    string
 	searchIdentity    string
 	searchBudget      int
+	target            music2bb.TargetPlatform
+	collection        string
 	favorite          string
 	yes               bool
 	browser           string
@@ -44,6 +46,7 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	options := convertOptions{
 		searchPages: 3, topK: 5, workers: 2, keywordProfile: string(music2bb.KeywordProfileDefault),
 		searchIdentity: "auto", searchBudget: 4, browser: string(music2bb.BrowserAuto), qrLogin: true,
+		target: music2bb.TargetBilibili,
 	}
 	set.IntVar(&options.searchPages, "search-pages", options.searchPages, "每个自适应查询最多搜索页数")
 	set.IntVar(&options.topK, "top-k", options.topK, "保留候选数量（不增加请求）")
@@ -52,6 +55,8 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	set.StringVar(&options.keywordProfile, "profile", options.keywordProfile, "关键词 profile 名称（不含 .toml）")
 	set.StringVar(&options.searchIdentity, "search-identity", options.searchIdentity, "auto|anonymous|session")
 	set.IntVar(&options.searchBudget, "search-budget", options.searchBudget, "每首歌曲最多远程搜索请求数")
+	set.Var((*targetPlatformValue)(&options.target), "target", "目标平台")
+	set.StringVar(&options.collection, "collection", "", "目标集合 ID 或完整名称")
 	set.StringVar(&options.favorite, "favorite", "", "收藏夹 ID 或完整名称")
 	set.BoolVar(&options.yes, "yes", false, "无需确认")
 	set.StringVar(&options.browser, "browser", options.browser, "auto|never|always")
@@ -69,7 +74,7 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	set.BoolVar(&noQR, "no-qr-login", false, "禁止扫码登录")
 	valueFlags := map[string]bool{
 		"--search-pages": true, "--top-k": true, "--workers": true, "--profile": true,
-		"--search-identity": true, "--search-budget": true, "--favorite": true, "--browser": true,
+		"--search-identity": true, "--search-budget": true, "--target": true, "--collection": true, "--favorite": true, "--browser": true,
 		"--browser-executable": true, "--config-dir": true,
 	}
 	if err := set.Parse(interspersed(args, valueFlags)); err != nil {
@@ -80,6 +85,17 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	}
 	if noQR {
 		options.qrLogin = false
+	}
+	if options.target != music2bb.TargetBilibili {
+		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", options.target)
+		return ExitInvalidInput
+	}
+	if options.collection != "" && options.favorite != "" {
+		fmt.Fprintln(a.IO.Err, "--collection 与 --favorite 不能同时指定")
+		return ExitInvalidInput
+	}
+	if options.collection != "" {
+		options.favorite = options.collection
 	}
 	if set.NArg() != 1 || options.searchPages < 1 || options.topK < 1 || options.workers < 1 || options.searchBudget < 1 {
 		fmt.Fprintln(a.IO.Err, "用法: music2bb convert <playlist-url> [options]")
@@ -118,6 +134,14 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.IO.Err, "全屏界面初始化失败，已切换到文本界面。")
 	}
 	return a.runPlainConvert(ctx, session)
+}
+
+type targetPlatformValue music2bb.TargetPlatform
+
+func (v *targetPlatformValue) String() string { return string(*v) }
+func (v *targetPlatformValue) Set(value string) error {
+	*v = targetPlatformValue(strings.TrimSpace(value))
+	return nil
 }
 
 func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) int {

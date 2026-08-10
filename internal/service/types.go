@@ -7,6 +7,146 @@ import (
 	"github.com/bagags/music2bb-go/internal/model"
 )
 
+type TargetPlatform string
+
+const TargetBilibili TargetPlatform = "bilibili"
+
+type TargetAccount struct {
+	Platform TargetPlatform
+	ID       string
+	Name     string
+}
+
+type TargetItem struct {
+	Platform      TargetPlatform
+	ID            string
+	NativeID      string
+	Title         string
+	Creator       string
+	Duration      string
+	PlayCount     int64
+	FavoriteCount int64
+	DanmakuCount  int64
+	Description   string
+	Tags          []string
+	IsVerified    bool
+}
+
+type TargetMatchResult struct {
+	Song            model.Song
+	Item            *TargetItem
+	Score           float64
+	TitleScore      float64
+	ArtistScore     float64
+	PreferenceScore float64
+	PopularityScore float64
+	CreatorScore    float64
+	Matched         bool
+	ManualOverride  bool
+	ReviewReason    model.ReviewReason
+}
+
+type TargetMatchOutcome struct {
+	Song           model.Song
+	Selected       TargetMatchResult
+	HasSelection   bool
+	Candidates     []TargetMatchResult
+	Failure        *ItemFailure
+	ManualOverride bool
+	NeedsReview    bool
+	ReviewReason   model.ReviewReason
+	SearchIdentity SearchIdentity
+	SearchStatus   SearchStatus
+	RemoteRequests int
+	CacheHits      int
+	RiskReason     RiskControlReason
+}
+
+type TargetCollection struct {
+	Platform  TargetPlatform
+	ID        string
+	Title     string
+	Count     int
+	ItemCount int
+}
+
+type CreateCollectionRequest struct {
+	Title   string
+	Intro   string
+	Private bool
+}
+
+type TargetWriteFailure struct {
+	ItemID string
+	Reason string
+}
+
+type TargetWriteResult struct {
+	Platform     TargetPlatform
+	CollectionID string
+	Succeeded    []string
+	Failed       []TargetWriteFailure
+	Skipped      []string
+}
+
+type TargetWriteReceipt struct {
+	Platform     TargetPlatform
+	CollectionID string
+	ItemID       string
+	Succeeded    bool
+	Reason       string
+}
+
+type TargetSearchResponse struct {
+	Items         []TargetItem
+	CacheHit      bool
+	RemoteRequest bool
+}
+
+type TargetAuthenticator interface {
+	Login(context.Context, LoginOptions, func(LoginUpdate)) (TargetAccount, error)
+	Logout(context.Context) error
+}
+
+type TargetSearcher interface {
+	Search(context.Context, SearchRequest) (TargetSearchResponse, error)
+	ItemDetail(context.Context, string) (TargetItem, error)
+}
+
+type TargetIdentityResetter interface {
+	ResetIdentity(context.Context) error
+}
+
+type TargetCollectionManager interface {
+	ListCollections(context.Context) ([]TargetCollection, error)
+	CreateCollection(context.Context, CreateCollectionRequest) (TargetCollection, error)
+}
+
+type TargetWriter interface {
+	AddToCollection(context.Context, string, []TargetItem, func(TargetWriteReceipt)) (TargetWriteResult, error)
+}
+
+type TargetMatchStrategy interface {
+	QueryPhases(model.Song) []QueryPhase
+	Rank(model.Song, []TargetItem, int) []TargetMatchResult
+	Decide(model.Song, []TargetMatchResult, bool) MatchDecision
+}
+
+type TargetStrategyResolver interface {
+	ResolveTargetStrategy(MatchMode, KeywordProfile, *MatchWeights) (TargetMatchStrategy, error)
+	ResolveKeywordProfile(KeywordProfile) (KeywordProfileInfo, error)
+}
+
+// TargetRegistration is an internal immutable target bundle.
+type TargetRegistration struct {
+	Platform    TargetPlatform
+	Auth        TargetAuthenticator
+	Search      TargetSearcher
+	Collections TargetCollectionManager
+	Writer      TargetWriter
+	Strategy    TargetStrategyResolver
+}
+
 type Account struct {
 	ID   int64
 	Name string

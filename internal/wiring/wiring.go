@@ -170,6 +170,7 @@ func New(options Options) (*Components, error) {
 		Match:    adapter,
 		Account:  adapter,
 		Strategy: scorer,
+		Targets:  []service.TargetRegistration{service.BilibiliTargetRegistrationWithStrategy(adapter, adapter, scorer, scorer)},
 		Now:      options.Now,
 	})
 	if err != nil {

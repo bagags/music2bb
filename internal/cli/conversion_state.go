@@ -9,32 +9,81 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	music2bb "github.com/bagags/music2bb-go"
+	"github.com/bagags/music2bb-go/statecontract"
 )
 
 const (
-	conversionStateVersion = 1
+	conversionStateVersion = statecontract.Version
 	manualDecisionTTL      = 7 * 24 * time.Hour
 )
 
 type conversionCheckpoint struct {
 	Version          int                       `json:"version"`
+	Target           music2bb.TargetPlatform   `json:"target"`
 	PlaylistID       string                    `json:"playlistID"`
 	SourceURL        string                    `json:"sourceURL"`
 	UpdatedAt        time.Time                 `json:"updatedAt"`
-	MatchFingerprint *matchFingerprint         `json:"matchFingerprint,omitempty"`
+	MatchFingerprint *matchFingerprint         `json:"-"`
 	Songs            map[string]checkpointSong `json:"songs"`
 	// Writes is additive to the v1 schema so checkpoints created before write
 	// recovery remain readable without migration.
 	Writes map[string]favoriteWriteReceipt `json:"writes,omitempty"`
+}
+
+type checkpointFingerprint struct {
+	Target  music2bb.TargetPlatform `json:"target"`
+	Mode    music2bb.MatchMode      `json:"mode"`
+	Profile music2bb.KeywordProfile `json:"profile"`
+	SHA256  string                  `json:"sha256"`
+}
+
+type conversionCheckpointWire struct {
+	Version          int                             `json:"version"`
+	Target           music2bb.TargetPlatform         `json:"target"`
+	PlaylistID       string                          `json:"playlistID"`
+	SourceURL        string                          `json:"sourceURL"`
+	UpdatedAt        time.Time                       `json:"updatedAt"`
+	MatchFingerprint *checkpointFingerprint          `json:"matchFingerprint,omitempty"`
+	Songs            map[string]checkpointSong       `json:"songs"`
+	Writes           map[string]favoriteWriteReceipt `json:"writes,omitempty"`
+}
+
+func (c conversionCheckpoint) MarshalJSON() ([]byte, error) {
+	wire := conversionCheckpointWire{Version: c.Version, Target: c.Target, PlaylistID: c.PlaylistID, SourceURL: c.SourceURL, UpdatedAt: c.UpdatedAt, Songs: c.Songs, Writes: c.Writes}
+	if c.MatchFingerprint != nil {
+		wire.MatchFingerprint = &checkpointFingerprint{Target: c.Target, Mode: c.MatchFingerprint.Mode, Profile: c.MatchFingerprint.Profile, SHA256: c.MatchFingerprint.SHA256}
+	}
+	return json.Marshal(wire)
+}
+
+func (c *conversionCheckpoint) UnmarshalJSON(payload []byte) error {
+	var wire conversionCheckpointWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return err
+	}
+	c.Version, c.Target, c.PlaylistID, c.SourceURL, c.UpdatedAt = wire.Version, wire.Target, wire.PlaylistID, wire.SourceURL, wire.UpdatedAt
+	c.Songs, c.Writes = wire.Songs, wire.Writes
+	for key, entry := range c.Songs {
+		entry.Platform = wire.Target
+		c.Songs[key] = entry
+	}
+	if wire.MatchFingerprint != nil {
+		if wire.Version == conversionStateVersion && wire.MatchFingerprint.Target != wire.Target {
+			return errors.New("match fingerprint target mismatch")
+		}
+		c.MatchFingerprint = &matchFingerprint{Mode: wire.MatchFingerprint.Mode, Profile: wire.MatchFingerprint.Profile, SHA256: wire.MatchFingerprint.SHA256}
+	} else {
+		c.MatchFingerprint = nil
+	}
+	return nil
 }
 
 type matchFingerprint struct {
@@ -44,9 +93,36 @@ type matchFingerprint struct {
 }
 
 type favoriteWriteReceipt struct {
-	FavoriteID int64                         `json:"favoriteID"`
+	FavoriteID int64                         `json:"-"`
 	Succeeded  map[string]time.Time          `json:"succeeded"`
 	Failed     map[string]failedWriteReceipt `json:"failed,omitempty"`
+}
+
+type favoriteWriteReceiptWire struct {
+	CollectionID string                        `json:"collectionID"`
+	FavoriteID   int64                         `json:"favoriteID,omitempty"`
+	Succeeded    map[string]time.Time          `json:"succeeded"`
+	Failed       map[string]failedWriteReceipt `json:"failed,omitempty"`
+}
+
+func (r favoriteWriteReceipt) MarshalJSON() ([]byte, error) {
+	return json.Marshal(favoriteWriteReceiptWire{CollectionID: fmt.Sprint(r.FavoriteID), Succeeded: r.Succeeded, Failed: r.Failed})
+}
+func (r *favoriteWriteReceipt) UnmarshalJSON(payload []byte) error {
+	var wire favoriteWriteReceiptWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return err
+	}
+	id := wire.FavoriteID
+	if wire.CollectionID != "" {
+		parsed, err := strconv.ParseInt(wire.CollectionID, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid collection ID: %w", err)
+		}
+		id = parsed
+	}
+	r.FavoriteID, r.Succeeded, r.Failed = id, wire.Succeeded, wire.Failed
+	return nil
 }
 
 type failedWriteReceipt struct {
@@ -54,35 +130,129 @@ type failedWriteReceipt struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+type legacyWriteDelta struct {
+	FavoriteID int64     `json:"favoriteID"`
+	BVID       string    `json:"bvid"`
+	Succeeded  bool      `json:"succeeded"`
+	Reason     string    `json:"reason,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+type legacyJournalEntry struct {
+	Kind string          `json:"kind"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
 type checkpointSong struct {
-	SourceID       string               `json:"sourceID"`
-	Outcome        music2bb.MatchResult `json:"outcome"`
-	ManualDecision bool                 `json:"manualDecision,omitempty"`
-	UpdatedAt      time.Time            `json:"updatedAt"`
+	Platform       music2bb.TargetPlatform `json:"-"`
+	SourceID       string                  `json:"sourceID"`
+	Outcome        music2bb.MatchResult    `json:"-"`
+	ManualDecision bool                    `json:"manualDecision,omitempty"`
+	UpdatedAt      time.Time               `json:"updatedAt"`
+}
+
+type checkpointSongWire struct {
+	SourceID       string                      `json:"sourceID"`
+	TargetOutcome  *music2bb.TargetMatchResult `json:"targetOutcome,omitempty"`
+	LegacyOutcome  *music2bb.MatchResult       `json:"outcome,omitempty"`
+	ManualDecision bool                        `json:"manualDecision,omitempty"`
+	UpdatedAt      time.Time                   `json:"updatedAt"`
+}
+
+func (s checkpointSong) MarshalJSON() ([]byte, error) {
+	platform := s.Platform
+	if platform == "" {
+		platform = music2bb.TargetBilibili
+	}
+	converted := targetResultsFromMatches([]music2bb.MatchResult{s.Outcome}, platform)[0]
+	return json.Marshal(checkpointSongWire{SourceID: s.SourceID, TargetOutcome: &converted, ManualDecision: s.ManualDecision, UpdatedAt: s.UpdatedAt})
+}
+
+func (s *checkpointSong) UnmarshalJSON(payload []byte) error {
+	var wire checkpointSongWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return err
+	}
+	s.SourceID, s.ManualDecision, s.UpdatedAt = wire.SourceID, wire.ManualDecision, wire.UpdatedAt
+	if wire.TargetOutcome != nil {
+		s.Outcome = matchResultFromTarget(*wire.TargetOutcome)
+	} else if wire.LegacyOutcome != nil {
+		s.Outcome = *wire.LegacyOutcome
+	} else {
+		return errors.New("checkpoint song outcome is missing")
+	}
+	return nil
 }
 
 type manualDecision struct {
-	Version   int             `json:"version"`
-	SourceID  string          `json:"sourceID"`
-	Kind      string          `json:"kind"`
-	Video     *music2bb.Video `json:"video,omitempty"`
-	UpdatedAt time.Time       `json:"updatedAt"`
+	Version   int                     `json:"version"`
+	Target    music2bb.TargetPlatform `json:"target"`
+	SourceID  string                  `json:"sourceID"`
+	Kind      string                  `json:"kind"`
+	Video     *music2bb.Video         `json:"-"`
+	UpdatedAt time.Time               `json:"updatedAt"`
+}
+
+type manualDecisionWire struct {
+	Version     int                     `json:"version"`
+	Target      music2bb.TargetPlatform `json:"target"`
+	SourceID    string                  `json:"sourceID"`
+	Kind        string                  `json:"kind"`
+	Item        *music2bb.TargetItem    `json:"item,omitempty"`
+	LegacyVideo *music2bb.Video         `json:"video,omitempty"`
+	UpdatedAt   time.Time               `json:"updatedAt"`
+}
+
+func (d manualDecision) MarshalJSON() ([]byte, error) {
+	wire := manualDecisionWire{Version: d.Version, Target: d.Target, SourceID: d.SourceID, Kind: d.Kind, UpdatedAt: d.UpdatedAt}
+	if d.Video != nil {
+		platform := d.Target
+		if platform == "" {
+			platform = music2bb.TargetBilibili
+		}
+		item := targetItemFromVideo(*d.Video, platform)
+		wire.Item = &item
+	}
+	return json.Marshal(wire)
+}
+
+func (d *manualDecision) UnmarshalJSON(payload []byte) error {
+	var wire manualDecisionWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return err
+	}
+	d.Version, d.Target, d.SourceID, d.Kind, d.UpdatedAt = wire.Version, wire.Target, wire.SourceID, wire.Kind, wire.UpdatedAt
+	if wire.Item != nil {
+		video := videoFromTargetItem(*wire.Item)
+		d.Video = &video
+	} else {
+		d.Video = wire.LegacyVideo
+	}
+	return nil
 }
 
 type conversionState struct {
-	mu             sync.Mutex
-	now            func() time.Time
-	rawURL         string
-	playlistID     string
-	checkpointPath string
-	decisionsDir   string
-	document       conversionCheckpoint
-	loaded         bool
-	loadErr        error
-	fingerprint    matchFingerprint
+	mu                   sync.Mutex
+	now                  func() time.Time
+	rawURL               string
+	configDir            string
+	target               music2bb.TargetPlatform
+	playlistID           string
+	checkpointPath       string
+	decisionsDir         string
+	legacyCheckpointPath string
+	legacyDecisionsDir   string
+	document             conversionCheckpoint
+	loaded               bool
+	loadErr              error
+	fingerprint          matchFingerprint
 }
 
 func newConversionState(configDir, rawURL string, now func() time.Time) *conversionState {
+	return newConversionStateForTarget(configDir, music2bb.TargetBilibili, rawURL, now)
+}
+
+func newConversionStateForTarget(configDir string, target music2bb.TargetPlatform, rawURL string, now func() time.Time) *conversionState {
 	if strings.TrimSpace(configDir) == "" {
 		return nil
 	}
@@ -91,9 +261,11 @@ func newConversionState(configDir, rawURL string, now func() time.Time) *convers
 	}
 	playlistID := normalizedPlaylistID(rawURL)
 	return &conversionState{
-		now: now, rawURL: rawURL, playlistID: playlistID,
-		checkpointPath: filepath.Join(configDir, "conversions", "v1", playlistID+".json"),
-		decisionsDir:   filepath.Join(configDir, "decisions", "v1"),
+		now: now, configDir: configDir, rawURL: rawURL, playlistID: playlistID, target: target,
+		checkpointPath:       statecontract.CheckpointPath(configDir, string(target), playlistID),
+		decisionsDir:         statecontract.DecisionsDir(configDir, string(target)),
+		legacyCheckpointPath: statecontract.LegacyCheckpointPath(configDir, playlistID),
+		legacyDecisionsDir:   statecontract.LegacyDecisionsDir(configDir),
 	}
 }
 
@@ -150,7 +322,7 @@ func (s *conversionState) restore(songs []music2bb.Song, fresh bool) (map[string
 	}
 	if fresh {
 		writes := s.document.Writes
-		s.document = newCheckpointDocument(s.playlistID, s.rawURL, s.fingerprint)
+		s.document = s.newDocument()
 		s.document.Writes = writes
 	}
 	return restored, nil
@@ -181,7 +353,7 @@ func (s *conversionState) saveOutcome(outcome music2bb.MatchResult) error {
 	outcome = cloneMatchResults([]music2bb.MatchResult{outcome})[0]
 	outcome.Song = songWithStableID(outcome.Song)
 	now := s.now().UTC()
-	s.document.Songs[sourceID] = checkpointSong{SourceID: sourceID, Outcome: outcome, ManualDecision: false, UpdatedAt: now}
+	s.document.Songs[sourceID] = checkpointSong{Platform: s.target, SourceID: sourceID, Outcome: outcome, ManualDecision: false, UpdatedAt: now}
 	s.document.UpdatedAt = now
 	return writeStateJSON(s.checkpointPath, s.document)
 }
@@ -199,7 +371,7 @@ func (s *conversionState) saveDecision(outcome music2bb.MatchResult, skipped boo
 	if _, _, err := s.loadDecisionLocked(sourceID); err != nil {
 		return err
 	}
-	decision := manualDecision{Version: conversionStateVersion, SourceID: sourceID, Kind: "skip", UpdatedAt: s.now().UTC()}
+	decision := manualDecision{Version: conversionStateVersion, Target: s.target, SourceID: sourceID, Kind: "skip", UpdatedAt: s.now().UTC()}
 	if !skipped {
 		if !outcome.HasSelection || outcome.Video == nil {
 			return errors.New("manual selection has no video")
@@ -223,7 +395,7 @@ func (s *conversionState) saveDecision(outcome music2bb.MatchResult, skipped boo
 		checkpointOutcome.Matched = false
 	}
 	now := s.now().UTC()
-	s.document.Songs[sourceID] = checkpointSong{SourceID: sourceID, Outcome: checkpointOutcome, ManualDecision: true, UpdatedAt: now}
+	s.document.Songs[sourceID] = checkpointSong{Platform: s.target, SourceID: sourceID, Outcome: checkpointOutcome, ManualDecision: true, UpdatedAt: now}
 	s.document.UpdatedAt = now
 	return writeStateJSON(s.checkpointPath, s.document)
 }
@@ -315,9 +487,13 @@ func (s *conversionState) loadCheckpointLocked() error {
 		return s.loadErr
 	}
 	s.loaded = true
+	if err := s.migrateAllLegacyLocked(); err != nil {
+		s.loadErr = err
+		return err
+	}
 	payload, err := os.ReadFile(s.checkpointPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		s.document = newCheckpointDocument(s.playlistID, s.rawURL, s.fingerprint)
+		s.document = s.newDocument()
 		return nil
 	}
 	if err != nil {
@@ -325,11 +501,27 @@ func (s *conversionState) loadCheckpointLocked() error {
 		return s.loadErr
 	}
 	var document conversionCheckpoint
-	if err := decodeStateJSON(payload, &document); err != nil || document.Version != conversionStateVersion || document.PlaylistID != s.playlistID || document.Songs == nil {
-		if err == nil {
-			err = errors.New("schema or playlist identity mismatch")
+	decodeErr := decodeStateJSON(payload, &document)
+	if decodeErr == nil && document.Version == 1 && document.PlaylistID == s.playlistID && document.Songs != nil {
+		document.Version, document.Target = conversionStateVersion, s.target
+		if document.Writes == nil {
+			document.Writes = make(map[string]favoriteWriteReceipt)
 		}
-		s.loadErr = fmt.Errorf("conversion checkpoint %s is corrupt; original file preserved: %w", s.checkpointPath, err)
+		for sourceID, entry := range document.Songs {
+			if !entry.ManualDecision {
+				delete(document.Songs, sourceID)
+			}
+		}
+		if err := writeStateJSON(s.checkpointPath, document); err != nil {
+			s.loadErr = err
+			return err
+		}
+	}
+	if decodeErr != nil || document.Version != conversionStateVersion || document.Target != s.target || document.PlaylistID != s.playlistID || document.Songs == nil {
+		if decodeErr == nil {
+			decodeErr = errors.New("schema or playlist identity mismatch")
+		}
+		s.loadErr = fmt.Errorf("conversion checkpoint %s is corrupt; original file preserved: %w", s.checkpointPath, decodeErr)
 		return s.loadErr
 	}
 	if document.Writes == nil {
@@ -368,6 +560,326 @@ func (s *conversionState) loadCheckpointLocked() error {
 	return nil
 }
 
+func (s *conversionState) migrateAllLegacyLocked() error {
+	if s.target != music2bb.TargetBilibili {
+		return nil
+	}
+	legacyDir := filepath.Join(s.configDir, "conversions", "v1")
+	entries, err := os.ReadDir(legacyDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read legacy conversions %s: %w", legacyDir, err)
+	}
+	ids := map[string]struct{}{s.playlistID: {}}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(entry.Name())
+		if ext == ".json" || ext == ".journal" {
+			ids[strings.TrimSuffix(entry.Name(), ext)] = struct{}{}
+		}
+	}
+	for id := range ids {
+		candidate := &conversionState{
+			now: s.now, configDir: s.configDir, rawURL: s.rawURL, target: music2bb.TargetBilibili, playlistID: id,
+			checkpointPath:       filepath.Join(s.configDir, "conversions", "v2", string(music2bb.TargetBilibili), id+".json"),
+			decisionsDir:         filepath.Join(s.configDir, "decisions", "v2", string(music2bb.TargetBilibili)),
+			legacyCheckpointPath: filepath.Join(legacyDir, id+".json"), legacyDecisionsDir: filepath.Join(s.configDir, "decisions", "v1"),
+		}
+		if id != s.playlistID {
+			if payload, readErr := os.ReadFile(candidate.legacyCheckpointPath); readErr == nil {
+				var identity struct {
+					SourceURL string `json:"sourceURL"`
+				}
+				if decodeErr := decodeStateJSON(payload, &identity); decodeErr == nil {
+					candidate.rawURL = identity.SourceURL
+				}
+			}
+		}
+		if err := candidate.migrateLegacyLocked(); err != nil {
+			return err
+		}
+	}
+	return s.migrateLegacyDecisionsLocked()
+}
+
+func (s *conversionState) migrateLegacyLocked() error {
+	if s.target != music2bb.TargetBilibili {
+		return nil
+	}
+	legacyPayload, legacyErr := os.ReadFile(s.legacyCheckpointPath)
+	journalPath := strings.TrimSuffix(s.legacyCheckpointPath, ".json") + ".journal"
+	journalExists := false
+	if _, err := os.Stat(journalPath); err == nil {
+		journalExists = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("inspect legacy conversion journal %s while migrating to %s: %w", journalPath, s.checkpointPath, err)
+	}
+	if legacyErr == nil || journalExists {
+		legacy := newCheckpointDocument(s.playlistID, s.rawURL)
+		legacy.Version = 1
+		legacy.Target = ""
+		if legacyErr == nil {
+			if err := decodeStateJSON(legacyPayload, &legacy); err != nil || legacy.Version != 1 || legacy.PlaylistID != s.playlistID || legacy.Songs == nil {
+				if err == nil {
+					err = errors.New("schema or playlist identity mismatch")
+				}
+				return fmt.Errorf("legacy conversion checkpoint %s is corrupt; source and destination %s preserved: %w", s.legacyCheckpointPath, s.checkpointPath, err)
+			}
+		} else if !errors.Is(legacyErr, fs.ErrNotExist) {
+			return fmt.Errorf("read legacy conversion checkpoint %s while migrating to %s: %w", s.legacyCheckpointPath, s.checkpointPath, legacyErr)
+		}
+		if legacy.Writes == nil {
+			legacy.Writes = make(map[string]favoriteWriteReceipt)
+		}
+		if journalExists {
+			if err := replayLegacyJournal(journalPath, &legacy); err != nil {
+				return fmt.Errorf("legacy conversion journal %s is corrupt; source and destination %s preserved: %w", journalPath, s.checkpointPath, err)
+			}
+		}
+		migrated := s.newDocument()
+		if payload, err := os.ReadFile(s.checkpointPath); err == nil {
+			if err := decodeStateJSON(payload, &migrated); err != nil || migrated.Version != conversionStateVersion || migrated.Target != s.target || migrated.PlaylistID != s.playlistID || migrated.Songs == nil {
+				if err == nil {
+					err = errors.New("schema or target identity mismatch")
+				}
+				return fmt.Errorf("destination conversion checkpoint %s conflicts with legacy source %s; both preserved: %w", s.checkpointPath, s.legacyCheckpointPath, err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read destination conversion checkpoint %s while migrating %s: %w", s.checkpointPath, s.legacyCheckpointPath, err)
+		}
+		mergeLegacyCheckpoint(&migrated, legacy)
+		if err := writeStateJSON(s.checkpointPath, migrated); err != nil {
+			return fmt.Errorf("migrate legacy conversion checkpoint %s to %s: %w", s.legacyCheckpointPath, s.checkpointPath, err)
+		}
+		if err := validateMigratedCheckpoint(s.checkpointPath, s.target, s.playlistID); err != nil {
+			return fmt.Errorf("verify migrated conversion checkpoint %s from %s; both preserved: %w", s.checkpointPath, s.legacyCheckpointPath, err)
+		}
+		if err := s.migrateLegacyDecisionsLocked(); err != nil {
+			return err
+		}
+		if legacyErr == nil {
+			if err := os.Remove(s.legacyCheckpointPath); err != nil {
+				return fmt.Errorf("remove migrated legacy checkpoint %s after verifying %s: %w", s.legacyCheckpointPath, s.checkpointPath, err)
+			}
+		}
+		if journalExists {
+			if err := os.Remove(journalPath); err != nil {
+				return fmt.Errorf("remove migrated legacy journal %s after verifying %s: %w", journalPath, s.checkpointPath, err)
+			}
+		}
+		return nil
+	}
+	return s.migrateLegacyDecisionsLocked()
+}
+
+func mergeLegacyCheckpoint(destination *conversionCheckpoint, legacy conversionCheckpoint) {
+	if destination.MatchFingerprint == nil && legacy.MatchFingerprint != nil {
+		fingerprint := *legacy.MatchFingerprint
+		destination.MatchFingerprint = &fingerprint
+	}
+	if destination.Songs == nil {
+		destination.Songs = make(map[string]checkpointSong)
+	}
+	for sourceID, entry := range legacy.Songs {
+		// A missing v1 fingerprint invalidates automatic results, but manual
+		// decisions and all receipts remain durable.
+		if legacy.MatchFingerprint == nil && !entry.ManualDecision {
+			continue
+		}
+		current, ok := destination.Songs[sourceID]
+		if !ok || entry.UpdatedAt.After(current.UpdatedAt) {
+			destination.Songs[sourceID] = entry
+		}
+	}
+	if destination.Writes == nil {
+		destination.Writes = make(map[string]favoriteWriteReceipt)
+	}
+	for key, legacyReceipt := range legacy.Writes {
+		current := destination.Writes[key]
+		if current.FavoriteID == 0 {
+			current = favoriteWriteReceipt{FavoriteID: legacyReceipt.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
+		}
+		if current.Succeeded == nil {
+			current.Succeeded = make(map[string]time.Time)
+		}
+		if current.Failed == nil {
+			current.Failed = make(map[string]failedWriteReceipt)
+		}
+		for id, at := range legacyReceipt.Succeeded {
+			failed, failedOK := current.Failed[id]
+			succeededAt, succeededOK := current.Succeeded[id]
+			if (!succeededOK || at.After(succeededAt)) && (!failedOK || !failed.UpdatedAt.After(at)) {
+				current.Succeeded[id] = at
+				delete(current.Failed, id)
+			}
+		}
+		for id, failure := range legacyReceipt.Failed {
+			succeededAt, succeededOK := current.Succeeded[id]
+			currentFailure, failedOK := current.Failed[id]
+			if succeededOK && !failure.UpdatedAt.After(succeededAt) {
+				continue
+			}
+			if !failedOK || failure.UpdatedAt.After(currentFailure.UpdatedAt) {
+				current.Failed[id] = failure
+				delete(current.Succeeded, id)
+			}
+		}
+		destination.Writes[key] = current
+	}
+	if legacy.UpdatedAt.After(destination.UpdatedAt) {
+		destination.UpdatedAt = legacy.UpdatedAt
+	}
+}
+
+func replayLegacyJournal(filename string, doc *conversionCheckpoint) error {
+	file, err := os.Open(filename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	for {
+		var entry legacyJournalEntry
+		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		switch entry.Kind {
+		case "song":
+			var value checkpointSong
+			if err := json.Unmarshal(entry.Data, &value); err != nil || value.SourceID == "" || value.UpdatedAt.IsZero() {
+				if err == nil {
+					err = errors.New("invalid song entry")
+				}
+				return err
+			}
+			current, ok := doc.Songs[value.SourceID]
+			if !ok || value.UpdatedAt.After(current.UpdatedAt) {
+				doc.Songs[value.SourceID] = value
+			}
+		case "delete_song":
+			var sourceID string
+			if err := json.Unmarshal(entry.Data, &sourceID); err != nil || sourceID == "" {
+				if err == nil {
+					err = errors.New("invalid deleted song")
+				}
+				return err
+			}
+			delete(doc.Songs, sourceID)
+		case "write":
+			var delta legacyWriteDelta
+			if err := json.Unmarshal(entry.Data, &delta); err != nil || delta.FavoriteID <= 0 || strings.TrimSpace(delta.BVID) == "" || delta.UpdatedAt.IsZero() {
+				if err == nil {
+					err = errors.New("invalid write receipt")
+				}
+				return err
+			}
+			key := fmt.Sprint(delta.FavoriteID)
+			receipt := doc.Writes[key]
+			if receipt.FavoriteID == 0 {
+				receipt = favoriteWriteReceipt{FavoriteID: delta.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
+			}
+			if receipt.Succeeded == nil {
+				receipt.Succeeded = make(map[string]time.Time)
+			}
+			if receipt.Failed == nil {
+				receipt.Failed = make(map[string]failedWriteReceipt)
+			}
+			if delta.Succeeded {
+				receipt.Succeeded[delta.BVID] = delta.UpdatedAt
+				delete(receipt.Failed, delta.BVID)
+			} else {
+				if at, ok := receipt.Succeeded[delta.BVID]; !ok || delta.UpdatedAt.After(at) {
+					receipt.Failed[delta.BVID] = failedWriteReceipt{Reason: delta.Reason, UpdatedAt: delta.UpdatedAt}
+					delete(receipt.Succeeded, delta.BVID)
+				}
+			}
+			doc.Writes[key] = receipt
+		default:
+			return fmt.Errorf("unknown journal entry %q", entry.Kind)
+		}
+	}
+}
+
+func (s *conversionState) migrateLegacyDecisionsLocked() error {
+	entries, err := os.ReadDir(s.legacyDecisionsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read legacy decisions %s while migrating to %s: %w", s.legacyDecisionsDir, s.decisionsDir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		source := filepath.Join(s.legacyDecisionsDir, entry.Name())
+		payload, err := os.ReadFile(source)
+		if err != nil {
+			return fmt.Errorf("read legacy decision %s: %w", source, err)
+		}
+		var legacy manualDecision
+		if err := decodeStateJSON(payload, &legacy); err != nil || legacy.Version != 1 || legacy.SourceID == "" || (legacy.Kind != "select" && legacy.Kind != "skip") || (legacy.Kind == "select" && legacy.Video == nil) || legacy.UpdatedAt.IsZero() {
+			if err == nil {
+				err = errors.New("schema or source identity mismatch")
+			}
+			return fmt.Errorf("legacy manual decision %s is corrupt; source and destination %s preserved: %w", source, s.decisionsDir, err)
+		}
+		destination := filepath.Join(s.decisionsDir, entry.Name())
+		legacy.Version, legacy.Target = conversionStateVersion, s.target
+		selected := legacy
+		if currentPayload, err := os.ReadFile(destination); err == nil {
+			var current manualDecision
+			if err := decodeStateJSON(currentPayload, &current); err != nil || current.Version != conversionStateVersion || current.Target != s.target || current.SourceID != legacy.SourceID {
+				if err == nil {
+					err = errors.New("schema or target identity mismatch")
+				}
+				return fmt.Errorf("destination manual decision %s conflicts with legacy source %s; both preserved: %w", destination, source, err)
+			}
+			if !legacy.UpdatedAt.After(current.UpdatedAt) {
+				selected = current
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read destination manual decision %s: %w", destination, err)
+		}
+		if err := writeStateJSON(destination, selected); err != nil {
+			return fmt.Errorf("migrate legacy manual decision %s to %s: %w", source, destination, err)
+		}
+		verify, err := os.ReadFile(destination)
+		if err != nil {
+			return err
+		}
+		var checked manualDecision
+		if err := decodeStateJSON(verify, &checked); err != nil || checked.Version != conversionStateVersion || checked.Target != s.target || checked.SourceID != legacy.SourceID {
+			if err == nil {
+				err = errors.New("identity verification failed")
+			}
+			return fmt.Errorf("verify migrated manual decision %s from %s; both preserved: %w", destination, source, err)
+		}
+		if err := os.Remove(source); err != nil {
+			return fmt.Errorf("remove migrated legacy decision %s after verifying %s: %w", source, destination, err)
+		}
+	}
+	return nil
+}
+
+func validateMigratedCheckpoint(filename string, target music2bb.TargetPlatform, playlistID string) error {
+	payload, err := os.ReadFile(filename)
+	if err != nil {
+		return err
+	}
+	var document conversionCheckpoint
+	if err := decodeStateJSON(payload, &document); err != nil {
+		return err
+	}
+	if document.Version != conversionStateVersion || document.Target != target || document.PlaylistID != playlistID || document.Songs == nil || document.Writes == nil {
+		return errors.New("schema or target identity mismatch")
+	}
+	return nil
+}
+
 func (s *conversionState) applyMatchFingerprintLocked() error {
 	if s.fingerprint.SHA256 == "" {
 		return nil
@@ -396,7 +908,7 @@ func (s *conversionState) loadDecisionLocked(sourceID string) (manualDecision, b
 		return manualDecision{}, false, fmt.Errorf("read manual decision: %w", err)
 	}
 	var decision manualDecision
-	if err := decodeStateJSON(payload, &decision); err != nil || decision.Version != conversionStateVersion || decision.SourceID != sourceID || (decision.Kind != "select" && decision.Kind != "skip") || (decision.Kind == "select" && decision.Video == nil) || decision.UpdatedAt.IsZero() {
+	if err := decodeStateJSON(payload, &decision); err != nil || decision.Version != conversionStateVersion || decision.Target != s.target || decision.SourceID != sourceID || (decision.Kind != "select" && decision.Kind != "skip") || (decision.Kind == "select" && decision.Video == nil) || decision.UpdatedAt.IsZero() {
 		if err == nil {
 			err = errors.New("schema or source identity mismatch")
 		}
@@ -416,13 +928,19 @@ func (s *conversionState) decisionPath(sourceID string) string {
 
 func newCheckpointDocument(playlistID, rawURL string, fingerprints ...matchFingerprint) conversionCheckpoint {
 	document := conversionCheckpoint{
-		Version: conversionStateVersion, PlaylistID: playlistID, SourceURL: rawURL,
+		Version: conversionStateVersion, Target: music2bb.TargetBilibili, PlaylistID: playlistID, SourceURL: rawURL,
 		Songs: make(map[string]checkpointSong), Writes: make(map[string]favoriteWriteReceipt),
 	}
 	if len(fingerprints) != 0 && fingerprints[0].SHA256 != "" {
 		fingerprint := fingerprints[0]
 		document.MatchFingerprint = &fingerprint
 	}
+	return document
+}
+
+func (s *conversionState) newDocument() conversionCheckpoint {
+	document := newCheckpointDocument(s.playlistID, s.rawURL, s.fingerprint)
+	document.Target = s.target
 	return document
 }
 
@@ -459,50 +977,7 @@ func songWithStableID(song music2bb.Song) music2bb.Song {
 }
 
 func normalizedPlaylistID(rawURL string) string {
-	canonical := strings.TrimSpace(rawURL)
-	if parsed, err := url.Parse(canonical); err == nil && parsed.Host != "" {
-		if providerID := providerPlaylistIdentity(parsed); providerID != "" {
-			canonical = providerID
-		} else {
-			parsed.Scheme = strings.ToLower(parsed.Scheme)
-			parsed.Host = strings.ToLower(parsed.Host)
-			parsed.Fragment = ""
-			parsed.Path = path.Clean(parsed.Path)
-			query := parsed.Query()
-			for key := range query {
-				lower := strings.ToLower(key)
-				if strings.HasPrefix(lower, "utm_") || lower == "spm_id_from" || lower == "share_source" {
-					query.Del(key)
-				}
-			}
-			parsed.RawQuery = query.Encode()
-			canonical = parsed.String()
-		}
-	}
-	digest := sha256.Sum256([]byte(canonical))
-	return hex.EncodeToString(digest[:])
-}
-
-func providerPlaylistIdentity(parsed *url.URL) string {
-	hostname := strings.ToLower(parsed.Hostname())
-	if hostname == "music.apple.com" || strings.HasSuffix(hostname, ".music.apple.com") {
-		for _, segment := range strings.Split(parsed.Path, "/") {
-			if strings.HasPrefix(segment, "pl.") {
-				return "applemusic:" + segment
-			}
-		}
-	}
-	if hostname == "kugou.com" || strings.HasSuffix(hostname, ".kugou.com") {
-		query := parsed.Query()
-		playlistID := query.Get("specialid")
-		if playlistID == "" || playlistID == "-2147483648" {
-			playlistID = query.Get("global_specialid")
-		}
-		if playlistID != "" {
-			return "kugou:" + playlistID
-		}
-	}
-	return ""
+	return statecontract.PlaylistID(rawURL)
 }
 
 func decodeStateJSON(payload []byte, target any) error {
@@ -553,6 +1028,17 @@ func writeStateJSON(destination string, value any) error {
 	}
 	if err := os.Rename(temporaryPath, destination); err != nil {
 		return fmt.Errorf("replace persistent state: %w", err)
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open persistent state directory for sync: %w", err)
+	}
+	if err := directory.Sync(); err != nil {
+		directory.Close()
+		return fmt.Errorf("sync persistent state directory: %w", err)
+	}
+	if err := directory.Close(); err != nil {
+		return fmt.Errorf("close persistent state directory: %w", err)
 	}
 	return nil
 }

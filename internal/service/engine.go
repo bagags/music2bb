@@ -17,6 +17,7 @@ type Engine struct {
 	account  AccountClient
 	strategy MatchStrategy
 	now      func() time.Time
+	targets  map[TargetPlatform]TargetRegistration
 }
 
 type Dependencies struct {
@@ -25,16 +26,38 @@ type Dependencies struct {
 	Account  AccountClient
 	Strategy MatchStrategy
 	Now      func() time.Time
+	Targets  []TargetRegistration
 }
 
 func New(deps Dependencies) (*Engine, error) {
-	if deps.Playlist == nil || deps.Match == nil || deps.Account == nil || deps.Strategy == nil {
-		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "new", Message: "all engine dependencies are required"}
+	if deps.Playlist == nil {
+		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "new", Message: "playlist dependency is required"}
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &Engine{playlist: deps.Playlist, match: deps.Match, account: deps.Account, strategy: deps.Strategy, now: deps.Now}, nil
+	targets := make(map[TargetPlatform]TargetRegistration, len(deps.Targets)+1)
+	for _, registration := range deps.Targets {
+		if err := validateTargetRegistration(registration); err != nil {
+			return nil, err
+		}
+		if _, exists := targets[registration.Platform]; exists {
+			return nil, &OperationError{Category: ErrorInvalidInput, Operation: "new", Platform: registration.Platform, Message: fmt.Sprintf("duplicate target platform %q", registration.Platform)}
+		}
+		targets[registration.Platform] = registration
+	}
+	if deps.Match != nil || deps.Account != nil || deps.Strategy != nil {
+		if deps.Match == nil || deps.Account == nil || deps.Strategy == nil {
+			return nil, &OperationError{Category: ErrorInvalidInput, Operation: "new", Message: "legacy match, account, and strategy dependencies must be provided together"}
+		}
+		if _, exists := targets[TargetBilibili]; !exists {
+			targets[TargetBilibili] = legacyTargetRegistration(deps.Match, deps.Account, deps.Strategy)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "new", Message: "at least one target is required"}
+	}
+	return &Engine{playlist: deps.Playlist, match: deps.Match, account: deps.Account, strategy: deps.Strategy, now: deps.Now, targets: targets}, nil
 }
 
 func (e *Engine) Login(ctx context.Context, opts LoginOptions, observer Observer) (Account, error) {

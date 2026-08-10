@@ -25,6 +25,7 @@ type Backend interface {
 }
 
 type Options struct {
+	Target         music2bb.TargetPlatform
 	SearchPages    int
 	TopK           int
 	Workers        int
@@ -43,6 +44,7 @@ type Options struct {
 
 func DefaultOptions() Options {
 	return Options{
+		Target:      music2bb.TargetBilibili,
 		SearchPages: 3, TopK: 5, Workers: 2, SearchBudget: 4,
 		Mode: music2bb.MatchModeStandard, KeywordProfile: music2bb.KeywordProfileDefault, Identity: "auto",
 		BrowserPolicy: music2bb.BrowserAuto, AllowQR: true,
@@ -50,6 +52,12 @@ func DefaultOptions() Options {
 }
 
 func (o Options) Validate() error {
+	if o.Target == "" {
+		o.Target = music2bb.TargetBilibili
+	}
+	if o.Target != music2bb.TargetBilibili {
+		return &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "options", Message: "未知目标平台", Platform: o.Target}
+	}
 	if o.SearchPages < 1 || o.TopK < 1 || o.Workers < 1 || o.SearchBudget < 1 {
 		return &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "options", Message: "页数、候选数、并发数和请求预算都必须大于 0"}
 	}

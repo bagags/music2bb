@@ -189,6 +189,40 @@ func newTestEngine(t *testing.T, searchTransport http.RoundTripper, options ...O
 	return engine
 }
 
+func TestTargetBilibiliParityAndUnknownTarget(t *testing.T) {
+	engine := newTestEngine(t, nil)
+	if _, err := engine.Target("unknown"); CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("unknown target category = %q, err = %v", CategoryOf(err), err)
+	}
+	if _, err := engine.Target(" bilibili "); CategoryOf(err) != ErrorInvalidInput { t.Fatalf("malformed target category = %q, err = %v", CategoryOf(err), err) }
+	handle, err := engine.Target(TargetBilibili)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := handle.LoginWithOptions(context.Background(), LoginOptions{UseStoredCookies: true}, nil)
+	if err != nil || account.Platform != TargetBilibili || account.ID != "1" || account.Name != "tester" {
+		t.Fatalf("target account = %#v, %v", account, err)
+	}
+	song := Song{Name: "Song", Artist: "trusted"}
+	legacy, legacyErr := engine.SearchCandidates(context.Background(), song, "Song", 5)
+	generic, genericErr := handle.SearchCandidates(context.Background(), song, "Song", 5)
+	if legacyErr != nil || genericErr != nil || len(legacy) != 1 || len(generic) != 1 {
+		t.Fatalf("candidate errors/counts = %v %v / %d %d", legacyErr, genericErr, len(legacy), len(generic))
+	}
+	if generic[0].Item == nil || generic[0].Item.ID != legacy[0].Video.BVID || generic[0].Item.NativeID != "11" || generic[0].Item.Creator != legacy[0].Video.Uploader || generic[0].CreatorScore != legacy[0].UploaderScore || generic[0].Score != legacy[0].Score {
+		t.Fatalf("generic candidate = %#v, legacy = %#v", generic[0], legacy[0])
+	}
+	generic[0].Item.Tags = append(generic[0].Item.Tags, "caller mutation")
+	again, err := handle.SearchCandidates(context.Background(), song, "Song", 5)
+	if err != nil || len(again[0].Item.Tags) != 0 {
+		t.Fatalf("target result aliases caller data: %#v, %v", again, err)
+	}
+	collections, err := handle.ListCollections(context.Background())
+	if err != nil || len(collections) != 1 || collections[0].ID != "9" || collections[0].ItemCount != 2 || collections[0].Platform != TargetBilibili {
+		t.Fatalf("collections = %#v, %v", collections, err)
+	}
+}
+
 func searchRoundTripper(delay time.Duration) http.RoundTripper {
 	return roundTripperFunc(func(request *http.Request) (*http.Response, error) {
 		if delay > 0 {

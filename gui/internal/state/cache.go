@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/bagags/music2bb-go/statecontract"
 )
 
 type CacheKind string
@@ -24,8 +26,8 @@ type CacheStatus struct {
 func CachePaths(configDir, cacheDir string) map[CacheKind]string {
 	return map[CacheKind]string{
 		CacheSearch:      filepath.Join(cacheDir, "search", "v1"),
-		CacheCheckpoints: filepath.Join(configDir, "conversions", "v1"),
-		CacheDecisions:   filepath.Join(configDir, "decisions", "v1"),
+		CacheCheckpoints: statecontract.ConversionsRoot(configDir),
+		CacheDecisions:   statecontract.DecisionsRoot(configDir),
 		CacheAnonymous:   filepath.Join(configDir, "cookies", "bilibili-anonymous.json"),
 	}
 }

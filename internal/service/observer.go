@@ -10,11 +10,12 @@ import (
 type EventKind string
 
 const (
-	EventProgress EventKind = "progress"
-	EventWarning  EventKind = "warning"
-	EventQR       EventKind = "qr"
-	EventSong     EventKind = "song"
-	EventVideo    EventKind = "video"
+	EventProgress   EventKind = "progress"
+	EventWarning    EventKind = "warning"
+	EventQR         EventKind = "qr"
+	EventSong       EventKind = "song"
+	EventVideo      EventKind = "video"
+	EventTargetItem EventKind = "target_item"
 )
 
 type ProgressEvent struct {
@@ -27,9 +28,14 @@ type ProgressEvent struct {
 	Match     *model.MatchResult
 	Outcome   *MatchOutcome
 	// WriteReceipt is set for each completed favorite-write attempt.
-	WriteReceipt *WriteReceipt
-	QRPayload    string
-	At           time.Time
+	WriteReceipt       *WriteReceipt
+	Platform           TargetPlatform
+	Item               *TargetItem
+	TargetOutcome      *TargetMatchOutcome
+	Collection         *TargetCollection
+	TargetWriteReceipt *TargetWriteReceipt
+	QRPayload          string
+	At                 time.Time
 }
 
 type Observer interface {

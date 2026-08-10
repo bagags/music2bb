@@ -79,6 +79,96 @@ func (f *fakeRemote) AddToFavorite(context.Context, int64, []model.Video) (AddRe
 
 type fakeMatcher struct{}
 
+type fakeTarget struct {
+	platform TargetPlatform
+	items    []TargetItem
+	writes   atomic.Int32
+}
+
+func (f *fakeTarget) Login(context.Context, LoginOptions, func(LoginUpdate)) (TargetAccount, error) {
+	return TargetAccount{Platform: f.platform, ID: "account", Name: string(f.platform)}, nil
+}
+func (f *fakeTarget) Logout(context.Context) error        { return nil }
+func (f *fakeTarget) ResetIdentity(context.Context) error { return nil }
+func (f *fakeTarget) Search(context.Context, SearchRequest) (TargetSearchResponse, error) {
+	return TargetSearchResponse{Items: cloneTargetItems(f.items), RemoteRequest: true}, nil
+}
+func (f *fakeTarget) ItemDetail(context.Context, string) (TargetItem, error) {
+	return cloneTargetItem(f.items[0]), nil
+}
+func (f *fakeTarget) ListCollections(context.Context) ([]TargetCollection, error) {
+	return []TargetCollection{{Platform: f.platform, ID: "same", Title: string(f.platform)}}, nil
+}
+func (f *fakeTarget) CreateCollection(_ context.Context, request CreateCollectionRequest) (TargetCollection, error) {
+	return TargetCollection{Platform: f.platform, ID: "created", Title: request.Title}, nil
+}
+func (f *fakeTarget) AddToCollection(_ context.Context, collectionID string, items []TargetItem, receipt func(TargetWriteReceipt)) (TargetWriteResult, error) {
+	f.writes.Add(1)
+	for _, item := range items {
+		receipt(TargetWriteReceipt{ItemID: item.ID, Succeeded: true})
+	}
+	return TargetWriteResult{Platform: f.platform, CollectionID: collectionID, Succeeded: []string{items[0].ID}}, nil
+}
+func (f *fakeTarget) ResolveTargetStrategy(MatchMode, KeywordProfile, *MatchWeights) (TargetMatchStrategy, error) {
+	return f, nil
+}
+func (f *fakeTarget) ResolveKeywordProfile(profile KeywordProfile) (KeywordProfileInfo, error) {
+	return KeywordProfileInfo{Name: profile}, nil
+}
+func (f *fakeTarget) QueryPhases(song model.Song) []QueryPhase {
+	return []QueryPhase{{Queries: []string{song.Name}}}
+}
+func (f *fakeTarget) Rank(song model.Song, items []TargetItem, _ int) []TargetMatchResult {
+	result := make([]TargetMatchResult, len(items))
+	for index := range items {
+		item := cloneTargetItem(items[index])
+		result[index] = TargetMatchResult{Song: song, Item: &item, Score: float64(len(items) - index), Matched: true}
+	}
+	return result
+}
+func (f *fakeTarget) Decide(_ model.Song, ranked []TargetMatchResult, _ bool) MatchDecision {
+	if len(ranked) == 0 {
+		return MatchDecision{SelectedIndex: -1, ReviewReason: model.ReviewNoCandidates}
+	}
+	return MatchDecision{SelectedIndex: 0}
+}
+
+func TestTargetRegistryRoutesAndIsolatesPlatforms(t *testing.T) {
+	alpha := &fakeTarget{platform: "alpha", items: []TargetItem{{ID: "same", Title: "first", Tags: []string{"original"}}, {ID: "same", Title: "duplicate"}}}
+	beta := &fakeTarget{platform: "beta", items: []TargetItem{{ID: "same", Title: "other"}}}
+	engine, err := New(Dependencies{Playlist: fakePlaylist{}, Targets: []TargetRegistration{
+		{Platform: alpha.platform, Auth: alpha, Search: alpha, Collections: alpha, Writer: alpha, Strategy: alpha},
+		{Platform: beta.platform, Auth: beta, Search: beta, Collections: beta, Writer: beta, Strategy: beta},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine.HasTarget("unknown") {
+		t.Fatal("unknown target was registered")
+	}
+	if _, err := engine.TargetListCollections(context.Background(), "unknown"); CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("unknown target error = %v", err)
+	}
+	song := model.Song{Name: "song"}
+	a, err := engine.TargetMatch(context.Background(), "alpha", []model.Song{song}, MatchOptions{Workers: 1, SearchPages: 1, SearchBudget: 1}, nil)
+	if err != nil || len(a) != 1 || len(a[0].Candidates) != 1 || a[0].Selected.Item.Platform != "alpha" {
+		t.Fatalf("alpha outcomes = %#v, %v", a, err)
+	}
+	b, err := engine.TargetMatch(context.Background(), "beta", []model.Song{song}, MatchOptions{Workers: 1, SearchPages: 1, SearchBudget: 1}, nil)
+	if err != nil || b[0].Selected.Item.Platform != "beta" {
+		t.Fatalf("beta outcomes = %#v, %v", b, err)
+	}
+	a[0].Selected.Item.Tags[0] = "mutated"
+	detail, err := engine.TargetItemDetail(context.Background(), "alpha", "same")
+	if err != nil || detail.Tags[0] != "original" {
+		t.Fatalf("caller-owned detail = %#v, %v", detail, err)
+	}
+	result, err := engine.TargetAddToCollection(context.Background(), "beta", "same", b, nil)
+	if err != nil || result.Platform != "beta" || alpha.writes.Load() != 0 || beta.writes.Load() != 1 {
+		t.Fatalf("write routing = %#v, %v (%d/%d)", result, err, alpha.writes.Load(), beta.writes.Load())
+	}
+}
+
 type resolvingMatcher struct {
 	fakeMatcher
 	resolves atomic.Int32

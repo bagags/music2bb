@@ -76,6 +76,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.runLogout(ctx, commandArgs)
 	case "favorites":
 		return a.runFavorites(ctx, commandArgs)
+	case "collections":
+		return a.runCollections(ctx, commandArgs)
 	case "browser":
 		return a.runBrowser(ctx, commandArgs)
 	case "cache":
@@ -127,6 +129,8 @@ func (a *App) printHelp() {
   music2bb logout
   music2bb favorites list
   music2bb favorites create <name> [--intro TEXT] [--public]
+  music2bb collections list [--target bilibili]
+  music2bb collections create <name> [--target bilibili] [--intro TEXT] [--public]
   music2bb browser install|status|clear
   music2bb cache status
   music2bb cache clear --search|--checkpoints|--decisions|--anonymous-identity|--all

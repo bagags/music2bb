@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/bagags/music2bb-go/statecontract"
 )
 
 type cachePaths struct {
@@ -147,8 +149,8 @@ func (a *App) cachePaths() (cachePaths, error) {
 	}
 	return cachePaths{
 		search:            filepath.Join(cacheDir, "search", "v1"),
-		checkpoints:       filepath.Join(configDir, "conversions", "v1"),
-		decisions:         filepath.Join(configDir, "decisions", "v1"),
+		checkpoints:       statecontract.ConversionsRoot(configDir),
+		decisions:         statecontract.DecisionsRoot(configDir),
 		anonymousIdentity: filepath.Join(configDir, "cookies", "bilibili-anonymous.json"),
 	}, nil
 }

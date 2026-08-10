@@ -39,6 +39,110 @@ type Video struct {
 	IsVerified    bool
 }
 
+// TargetPlatform identifies a built-in conversion destination.
+type TargetPlatform string
+
+const (
+	// TargetBilibili is the Bilibili conversion target.
+	TargetBilibili TargetPlatform = "bilibili"
+)
+
+// TargetAccount is a caller-owned target identity snapshot.
+type TargetAccount struct {
+	Platform TargetPlatform `json:"platform"`
+	ID       string         `json:"id"`
+	Name     string         `json:"name"`
+}
+
+// TargetItem is a caller-owned target media snapshot.
+type TargetItem struct {
+	Platform      TargetPlatform `json:"platform"`
+	ID            string         `json:"id"`
+	NativeID      string         `json:"nativeID,omitempty"`
+	Title         string         `json:"title"`
+	Creator       string         `json:"creator"`
+	Duration      string         `json:"duration"`
+	PlayCount     int64          `json:"playCount"`
+	FavoriteCount int64          `json:"favoriteCount"`
+	DanmakuCount  int64          `json:"danmakuCount"`
+	Description   string         `json:"description"`
+	Tags          []string       `json:"tags,omitempty"`
+	IsVerified    bool           `json:"isVerified"`
+}
+
+// TargetMatchResult is a target-neutral selected result or ranked candidate.
+type TargetMatchResult struct {
+	Song            Song                `json:"song"`
+	Item            *TargetItem         `json:"item,omitempty"`
+	Score           float64             `json:"score"`
+	TitleScore      float64             `json:"titleScore"`
+	ArtistScore     float64             `json:"artistScore"`
+	PreferenceScore float64             `json:"preferenceScore"`
+	PopularityScore float64             `json:"popularityScore"`
+	CreatorScore    float64             `json:"creatorScore"`
+	Matched         bool                `json:"matched"`
+	HasSelection    bool                `json:"hasSelection"`
+	ManualOverride  bool                `json:"manualOverride"`
+	NeedsReview     bool                `json:"needsReview"`
+	ReviewReason    ReviewReason        `json:"reviewReason"`
+	SearchIdentity  SearchIdentity      `json:"searchIdentity"`
+	SearchStatus    SearchStatus        `json:"searchStatus"`
+	RemoteRequests  int                 `json:"remoteRequests"`
+	CacheHits       int                 `json:"cacheHits"`
+	RiskReason      RiskControlReason   `json:"riskReason,omitempty"`
+	Candidates      []TargetMatchResult `json:"candidates,omitempty"`
+	Failure         *ItemFailure        `json:"failure,omitempty"`
+}
+
+// TargetCollection is a caller-owned target collection snapshot.
+type TargetCollection struct {
+	Platform  TargetPlatform `json:"platform"`
+	ID        string         `json:"id"`
+	Title     string         `json:"title"`
+	Count     int            `json:"count"`
+	ItemCount int            `json:"itemCount"`
+}
+
+// CollectionReference identifies a collection without embedding mutable data.
+type CollectionReference struct {
+	Platform TargetPlatform `json:"platform"`
+	ID       string         `json:"id"`
+}
+
+// TargetCollectionReference is the explicit target-prefixed spelling.
+type TargetCollectionReference = CollectionReference
+
+// CreateCollectionRequest describes a target-neutral collection creation.
+type CreateCollectionRequest struct {
+	Title   string `json:"title"`
+	Intro   string `json:"intro"`
+	Private bool   `json:"private"`
+}
+
+// TargetWriteFailure reports one failed target item write.
+type TargetWriteFailure struct {
+	ItemID string `json:"itemID"`
+	Reason string `json:"reason"`
+}
+
+// TargetWriteResult reports collection writes, failures, and idempotent skips.
+type TargetWriteResult struct {
+	Platform     TargetPlatform       `json:"platform"`
+	CollectionID string               `json:"collectionID"`
+	Succeeded    []string             `json:"succeeded"`
+	Failed       []TargetWriteFailure `json:"failed"`
+	Skipped      []string             `json:"skipped"`
+}
+
+// TargetWriteReceipt reports one durable target collection write attempt.
+type TargetWriteReceipt struct {
+	Platform     TargetPlatform `json:"platform"`
+	CollectionID string         `json:"collectionID"`
+	ItemID       string         `json:"itemID"`
+	Succeeded    bool           `json:"succeeded"`
+	Reason       string         `json:"reason,omitempty"`
+}
+
 func (v Video) URL() string { return "https://www.bilibili.com/video/" + v.BVID }
 
 // MatchResult represents either a selected result returned by Match or one
@@ -168,11 +272,12 @@ type ItemFailure struct {
 type EventKind string
 
 const (
-	EventProgress EventKind = "progress"
-	EventWarning  EventKind = "warning"
-	EventQR       EventKind = "qr"
-	EventSong     EventKind = "song"
-	EventVideo    EventKind = "video"
+	EventProgress   EventKind = "progress"
+	EventWarning    EventKind = "warning"
+	EventQR         EventKind = "qr"
+	EventSong       EventKind = "song"
+	EventVideo      EventKind = "video"
+	EventTargetItem EventKind = "target_item"
 )
 
 type ProgressEvent struct {
@@ -188,8 +293,14 @@ type ProgressEvent struct {
 	Outcome *MatchResult
 	// WriteReceipt is set on EventVideo for each favorite-write attempt.
 	WriteReceipt *WriteReceipt
-	QRPayload    string
-	At           time.Time
+	// Platform and the generic fields are populated by target-neutral APIs.
+	Platform           TargetPlatform
+	Item               *TargetItem
+	TargetOutcome      *TargetMatchResult
+	Collection         *TargetCollection
+	TargetWriteReceipt *TargetWriteReceipt
+	QRPayload          string
+	At                 time.Time
 }
 
 type Observer interface {

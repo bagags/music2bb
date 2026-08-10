@@ -27,6 +27,7 @@ type OperationError struct {
 	Err            error
 	RiskReason     RiskControlReason
 	SearchIdentity SearchIdentity
+	Platform       TargetPlatform
 }
 
 func (e *OperationError) Error() string {
@@ -65,6 +66,7 @@ type BatchError struct {
 	Failures       []ItemFailure
 	HaltReason     RiskControlReason
 	SearchIdentity SearchIdentity
+	Platform       TargetPlatform
 }
 
 func (e *BatchError) Error() string {

@@ -60,6 +60,46 @@ func (f *persistentFakeBackend) ResetAnonymousIdentity(context.Context) error {
 	return err
 }
 
+func TestConvertTargetAndCollectionValidationPrecedesPlaylistWork(t *testing.T) {
+	backend := &fakeBackend{}
+	app, _, errOut := testApp(backend)
+	if exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--target", "unknown"}); exit != ExitInvalidInput {
+		t.Fatalf("unknown target exit = %d", exit)
+	}
+	if backend.profileCalls != 0 || backend.matchCalls != 0 {
+		t.Fatalf("unknown target reached backend: profile=%d match=%d", backend.profileCalls, backend.matchCalls)
+	}
+	if !strings.Contains(errOut.String(), "未知目标平台") {
+		t.Fatalf("unknown target error = %q", errOut.String())
+	}
+
+	app, _, errOut = testApp(backend)
+	if exit := app.Run(context.Background(), []string{"convert", "https://example.test/list", "--collection", "9", "--favorite", "9"}); exit != ExitInvalidInput {
+		t.Fatalf("conflicting destination exit = %d", exit)
+	}
+	if !strings.Contains(errOut.String(), "不能同时指定") {
+		t.Fatalf("conflicting destination error = %q", errOut.String())
+	}
+}
+
+func TestCollectionsCommandsDefaultToBilibili(t *testing.T) {
+	backend := &fakeBackend{}
+	app, out, errOut := testApp(backend)
+	if exit := app.Run(context.Background(), []string{"collections", "list"}); exit != ExitSuccess {
+		t.Fatalf("list exit = %d, err = %s", exit, errOut.String())
+	}
+	if !strings.Contains(out.String(), "9\ttarget\t0") {
+		t.Fatalf("list output = %q", out.String())
+	}
+	app, out, errOut = testApp(backend)
+	if exit := app.Run(context.Background(), []string{"collections", "create", "new", "--intro", "hello"}); exit != ExitSuccess {
+		t.Fatalf("create exit = %d, err = %s", exit, errOut.String())
+	}
+	if backend.created.Title != "new" || backend.created.Intro != "hello" || !backend.created.Private || !strings.Contains(out.String(), "10\tnew") {
+		t.Fatalf("create = %#v, output = %q", backend.created, out.String())
+	}
+}
+
 func (f *fakeBackend) LoginWithOptions(_ context.Context, opts music2bb.LoginOptions, observer music2bb.Observer) (music2bb.Account, error) {
 	f.loginCalls++
 	f.loginOpts = opts
