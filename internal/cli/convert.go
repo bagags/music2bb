@@ -86,8 +86,12 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 	if noQR {
 		options.qrLogin = false
 	}
-	if options.target != music2bb.TargetBilibili {
+	if options.target != music2bb.TargetBilibili && options.target != music2bb.TargetYouTube {
 		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", options.target)
+		return ExitInvalidInput
+	}
+	if options.target == music2bb.TargetYouTube && options.favorite != "" {
+		fmt.Fprintln(a.IO.Err, "--favorite 仅适用于 Bilibili；YouTube 请使用 --collection")
 		return ExitInvalidInput
 	}
 	if options.collection != "" && options.favorite != "" {
@@ -106,8 +110,16 @@ func (a *App) runConvert(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.IO.Err, "--browser 必须是 auto、never 或 always")
 		return ExitInvalidInput
 	}
-	if options.searchIdentity != "auto" && options.searchIdentity != string(music2bb.SearchIdentityAnonymous) && options.searchIdentity != string(music2bb.SearchIdentitySession) {
-		fmt.Fprintln(a.IO.Err, "--search-identity 必须是 auto、anonymous 或 session")
+	if options.searchIdentity != "auto" && options.searchIdentity != string(music2bb.SearchIdentityAnonymous) && options.searchIdentity != string(music2bb.SearchIdentitySession) && options.searchIdentity != string(music2bb.SearchIdentityPublic) {
+		fmt.Fprintln(a.IO.Err, "--search-identity 必须是 auto、anonymous、session 或 public")
+		return ExitInvalidInput
+	}
+	if options.target == music2bb.TargetYouTube && options.searchIdentity != "auto" && options.searchIdentity != string(music2bb.SearchIdentityPublic) {
+		fmt.Fprintln(a.IO.Err, "YouTube 搜索仅支持 public identity")
+		return ExitInvalidInput
+	}
+	if options.target == music2bb.TargetBilibili && options.searchIdentity == string(music2bb.SearchIdentityPublic) {
+		fmt.Fprintln(a.IO.Err, "Bilibili 搜索不支持 public identity")
 		return ExitInvalidInput
 	}
 	if a.Backend == nil {
@@ -209,7 +221,7 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 		fmt.Fprintf(a.IO.Err, "已登录: %s\n", account.Name)
 	}
 
-	favorite, err := a.selectFavorite(ctx, session, options.favorite)
+	collection, err := a.selectCollection(ctx, session, options.favorite)
 	if err != nil {
 		if errors.Is(err, errFavoriteSelectionCancelled) {
 			fmt.Fprintln(a.IO.Out, "已取消")
@@ -223,16 +235,16 @@ func (a *App) runPlainConvert(ctx context.Context, session *conversionSession) i
 			fmt.Fprintln(a.IO.Err, "非交互模式需要 --yes")
 			return ExitInvalidInput
 		}
-		answer, askErr := a.ask(fmt.Sprintf("确认将 %d 个唯一视频添加到「%s」? [y/N] ", uniqueVideos, favorite.Title))
+		answer, askErr := a.ask(fmt.Sprintf("确认将 %d 个唯一视频添加到「%s」? [y/N] ", uniqueVideos, collection.Title))
 		if askErr != nil || !strings.EqualFold(answer, "y") {
 			fmt.Fprintln(a.IO.Out, "已取消")
 			return ExitSuccess
 		}
 	}
-	result, err := session.write(ctx, favorite.ID, outcomes, observer)
+	result, err := session.writeCollection(ctx, collection.ID, outcomes, observer)
 	fmt.Fprintf(a.IO.Out, "成功: %d | 失败: %d | 已存在: %d\n", len(result.Succeeded), len(result.Failed), len(result.Skipped))
 	for _, failure := range result.Failed {
-		fmt.Fprintf(a.IO.Err, "✗ %s: %s\n", failure.BVID, failure.Reason)
+		fmt.Fprintf(a.IO.Err, "✗ %s: %s\n", failure.ItemID, failure.Reason)
 	}
 	if err != nil {
 		return exitFor(err)
@@ -291,8 +303,20 @@ func (a *App) manualMatch(ctx context.Context, session *conversionSession, song 
 			fmt.Fprintf(a.IO.Out, "%d. %s - %s (总分 %.1f 标题 %.1f 歌手 %.1f)\n", index+1, candidate.Video.Title, candidate.Video.Uploader, candidate.Score, candidate.TitleScore, candidate.ArtistScore)
 		}
 	}
-	choice, _ := a.ask("选择候选序号、输入 BV 号，或 x 跳过: ")
-	if strings.HasPrefix(choice, "BV") {
+	choice, _ := a.ask("选择候选序号、输入目标视频 ID，或 x 跳过: ")
+	if choice != "" && !strings.EqualFold(choice, "x") {
+		if selected, parseErr := strconv.Atoi(choice); parseErr == nil && selected > 0 && selected <= len(candidates) {
+			outcome = candidates[selected-1]
+			outcome.Song = song
+			outcome.Matched = true
+			outcome.HasSelection = true
+			outcome.ManualOverride = true
+			outcome.Candidates = candidates
+			if saveErr := session.recordDecision(outcome, false); saveErr != nil {
+				fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
+			}
+			return outcome
+		}
 		video, detailErr := session.videoDetail(ctx, choice)
 		if detailErr == nil {
 			outcome.Video = &video
@@ -314,18 +338,6 @@ func (a *App) manualMatch(ctx context.Context, session *conversionSession, song 
 			fmt.Fprintf(a.IO.Err, "保存跳过决定失败: %v\n", saveErr)
 		}
 		return outcome
-	}
-	selected, parseErr := strconv.Atoi(choice)
-	if parseErr == nil && selected > 0 && selected <= len(candidates) {
-		outcome = candidates[selected-1]
-		outcome.Song = song
-		outcome.Matched = true
-		outcome.HasSelection = true
-		outcome.ManualOverride = true
-		outcome.Candidates = candidates
-		if saveErr := session.recordDecision(outcome, false); saveErr != nil {
-			fmt.Fprintf(a.IO.Err, "保存人工决定失败: %v\n", saveErr)
-		}
 	}
 	return outcome
 }
@@ -484,93 +496,101 @@ func hasRequiredReviews(outcomes []music2bb.MatchResult) bool {
 	return false
 }
 
-var errFavoriteSelectionCancelled = errors.New("favorite selection cancelled")
+var errFavoriteSelectionCancelled = errors.New("collection selection cancelled")
 
-func (a *App) selectFavorite(ctx context.Context, session *conversionSession, selector string) (music2bb.Favorite, error) {
+func (a *App) selectCollection(ctx context.Context, session *conversionSession, selector string) (music2bb.TargetCollection, error) {
 	for {
-		favorites, err := session.favorites(ctx)
+		collections, err := session.collections(ctx)
 		if err != nil {
 			if !a.IO.Interactive {
-				return music2bb.Favorite{}, err
+				return music2bb.TargetCollection{}, err
 			}
 			fmt.Fprintf(a.IO.Err, "获取收藏夹失败: %v\n", err)
 			answer, askErr := a.ask("重试获取收藏夹? [Y/n] ")
 			if askErr != nil || strings.EqualFold(answer, "n") {
-				return music2bb.Favorite{}, err
+				return music2bb.TargetCollection{}, err
 			}
 			continue
 		}
 		if selector != "" {
-			if id, ok := parseInt64(selector); ok {
-				for _, favorite := range favorites {
-					if favorite.ID == id {
-						return favorite, nil
-					}
-				}
-			} else {
-				for _, favorite := range favorites {
-					if favorite.Title == selector {
-						return favorite, nil
-					}
+			for _, collection := range collections {
+				if collection.ID == selector {
+					return collection, nil
 				}
 			}
+			matches := make([]music2bb.TargetCollection, 0, 1)
+			for _, collection := range collections {
+				if collection.Title == selector {
+					matches = append(matches, collection)
+				}
+			}
+			if len(matches) == 1 {
+				return matches[0], nil
+			}
+			if len(matches) > 1 {
+				return music2bb.TargetCollection{}, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "select collection", Message: "多个集合使用该名称；请改用集合 ID"}
+			}
 			if !a.IO.Interactive {
-				return music2bb.Favorite{}, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "select favorite", Message: "未找到指定收藏夹"}
+				return music2bb.TargetCollection{}, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "select collection", Message: "未找到指定集合"}
 			}
 			fmt.Fprintf(a.IO.Err, "未找到收藏夹「%s」，请重新选择\n", selector)
 			selector = ""
 		}
 		if !a.IO.Interactive {
-			return music2bb.Favorite{}, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "select favorite", Message: "非交互模式需要 --favorite"}
+			return music2bb.TargetCollection{}, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "select collection", Message: "非交互模式需要 --collection（Bilibili 也可使用 --favorite）"}
 		}
-		sort.Slice(favorites, func(i, j int) bool { return favorites[i].ID < favorites[j].ID })
+		sort.Slice(collections, func(i, j int) bool { return collections[i].ID < collections[j].ID })
 		fmt.Fprintln(a.IO.Out, "0. 新建收藏夹")
-		for index, favorite := range favorites {
-			fmt.Fprintf(a.IO.Out, "%d. %s (%d)\n", index+1, favorite.Title, favorite.MediaCount)
+		for index, collection := range collections {
+			fmt.Fprintf(a.IO.Out, "%d. %s (%d)\n", index+1, collection.Title, collection.ItemCount)
 		}
 		choice, askErr := a.ask("选择收藏夹序号（q 取消）: ")
 		if askErr != nil || strings.EqualFold(choice, "q") {
-			return music2bb.Favorite{}, errFavoriteSelectionCancelled
+			return music2bb.TargetCollection{}, errFavoriteSelectionCancelled
 		}
 		selected, parseErr := strconv.Atoi(choice)
-		if parseErr != nil || selected < 0 || selected > len(favorites) {
+		if parseErr != nil || selected < 0 || selected > len(collections) {
 			fmt.Fprintln(a.IO.Err, "无效收藏夹序号，请重新选择")
 			continue
 		}
 		if selected == 0 {
-			favorite, created, createErr := a.createFavoriteInline(ctx, session)
+			collection, created, createErr := a.createCollectionInline(ctx, session)
 			if createErr != nil {
 				fmt.Fprintf(a.IO.Err, "创建收藏夹失败: %v\n", createErr)
 				continue
 			}
 			if created {
-				return favorite, nil
+				return collection, nil
 			}
 			continue
 		}
-		return favorites[selected-1], nil
+		return collections[selected-1], nil
 	}
 }
 
-func (a *App) createFavoriteInline(ctx context.Context, session *conversionSession) (music2bb.Favorite, bool, error) {
+func (a *App) createCollectionInline(ctx context.Context, session *conversionSession) (music2bb.TargetCollection, bool, error) {
 	title, err := a.ask("收藏夹名称（留空返回）: ")
 	if err != nil || title == "" {
-		return music2bb.Favorite{}, false, nil
+		return music2bb.TargetCollection{}, false, nil
 	}
 	intro, err := a.ask("简介（可留空）: ")
 	if err != nil {
-		return music2bb.Favorite{}, false, err
+		return music2bb.TargetCollection{}, false, err
 	}
 	publicAnswer, err := a.ask("设为公开可见? [y/N] ")
 	if err != nil {
-		return music2bb.Favorite{}, false, err
+		return music2bb.TargetCollection{}, false, err
 	}
-	favorite, err := session.createFavorite(ctx, music2bb.CreateFavoriteRequest{
-		Title: strings.TrimSpace(title), Intro: intro, Private: !strings.EqualFold(publicAnswer, "y"),
+	privacy := music2bb.CollectionPrivacyPrivate
+	if strings.EqualFold(publicAnswer, "y") {
+		privacy = music2bb.CollectionPrivacyPublic
+	}
+	collection, err := session.createCollection(ctx, music2bb.CreateCollectionRequest{
+		Title: strings.TrimSpace(title), Intro: intro, Private: privacy == music2bb.CollectionPrivacyPrivate, Privacy: privacy,
 	})
 	if err != nil {
-		return music2bb.Favorite{}, false, err
+		return music2bb.TargetCollection{}, false, err
 	}
-	fmt.Fprintf(a.IO.Out, "已创建收藏夹「%s」\n", favorite.Title)
-	return favorite, true, nil
+	fmt.Fprintf(a.IO.Out, "已创建收藏夹「%s」\n", collection.Title)
+	return collection, true, nil
 }

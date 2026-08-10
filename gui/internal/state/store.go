@@ -522,6 +522,8 @@ func (s *Store) migrateAllLegacy() error {
 		candidate := &Store{now: s.now, configDir: s.configDir, rawURL: s.rawURL, target: music2bb.TargetBilibili, playlistID: id,
 			checkpointPath: filepath.Join(s.configDir, "conversions", "v2", string(music2bb.TargetBilibili), id+".json"), journalPath: filepath.Join(s.configDir, "conversions", "v2", string(music2bb.TargetBilibili), id+".journal"), decisionsDir: filepath.Join(s.configDir, "decisions", "v2", string(music2bb.TargetBilibili)),
 			legacyCheckpointPath: filepath.Join(legacyDir, id+".json"), legacyJournalPath: filepath.Join(legacyDir, id+".journal"), legacyDecisionsDir: filepath.Join(s.configDir, "decisions", "v1")}
+		candidate.fingerprint = s.fingerprint
+		candidate.fingerprint.Target = music2bb.TargetBilibili
 		if id != s.playlistID {
 			if payload, readErr := os.ReadFile(candidate.legacyCheckpointPath); readErr == nil {
 				var identity struct {

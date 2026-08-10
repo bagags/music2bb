@@ -634,6 +634,7 @@ func TestCacheStatusAndSelectiveClearPreserveAccountCookies(t *testing.T) {
 	cacheDir := filepath.Join(root, "cache")
 	paths := []string{
 		filepath.Join(cacheDir, "search", "v1", "page.json"),
+		filepath.Join(cacheDir, "search", "v2", "youtube", "page.json"),
 		filepath.Join(configDir, "conversions", "v1", "checkpoint.json"),
 		filepath.Join(configDir, "decisions", "v1", "decision.json"),
 		filepath.Join(configDir, "cookies", "bilibili-anonymous.json"),
@@ -652,7 +653,7 @@ func TestCacheStatusAndSelectiveClearPreserveAccountCookies(t *testing.T) {
 	if exit := app.Run(context.Background(), []string{"cache", "status"}); exit != ExitSuccess {
 		t.Fatalf("status exit=%d stderr=%q", exit, errOut.String())
 	}
-	for _, want := range []string{"search\tfiles=1", "checkpoints\tfiles=1", "decisions\tfiles=1", "anonymous-identity\tfiles=1"} {
+	for _, want := range []string{"search\tfiles=2", "checkpoints\tfiles=1", "decisions\tfiles=1", "anonymous-identity\tfiles=1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("status missing %q: %q", want, out.String())
 		}
@@ -661,18 +662,18 @@ func TestCacheStatusAndSelectiveClearPreserveAccountCookies(t *testing.T) {
 	if exit := app.Run(context.Background(), []string{"cache", "clear", "--search", "--checkpoints", "--decisions", "--anonymous-identity"}); exit != ExitSuccess {
 		t.Fatalf("clear exit=%d stderr=%q", exit, errOut.String())
 	}
-	for _, path := range paths[:4] {
+	for _, path := range paths[:5] {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("cleared path still exists: %s (%v)", path, err)
 		}
 	}
-	if payload, err := os.ReadFile(paths[4]); err != nil || string(payload) != "state" {
+	if payload, err := os.ReadFile(paths[5]); err != nil || string(payload) != "state" {
 		t.Fatalf("account cookie changed: %q, %v", payload, err)
 	}
 	if backend.resets != 1 {
 		t.Fatalf("anonymous resets = %d", backend.resets)
 	}
-	for _, path := range paths[:4] {
+	for _, path := range paths[:5] {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -683,12 +684,12 @@ func TestCacheStatusAndSelectiveClearPreserveAccountCookies(t *testing.T) {
 	if exit := app.Run(context.Background(), []string{"cache", "clear", "--all"}); exit != ExitSuccess {
 		t.Fatalf("clear --all exit=%d stderr=%q", exit, errOut.String())
 	}
-	for _, path := range paths[:4] {
+	for _, path := range paths[:5] {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("--all path still exists: %s (%v)", path, err)
 		}
 	}
-	if payload, err := os.ReadFile(paths[4]); err != nil || string(payload) != "state" {
+	if payload, err := os.ReadFile(paths[5]); err != nil || string(payload) != "state" {
 		t.Fatalf("--all changed account cookie: %q, %v", payload, err)
 	}
 	if backend.resets != 2 {

@@ -93,9 +93,10 @@ type matchFingerprint struct {
 }
 
 type favoriteWriteReceipt struct {
-	FavoriteID int64                         `json:"-"`
-	Succeeded  map[string]time.Time          `json:"succeeded"`
-	Failed     map[string]failedWriteReceipt `json:"failed,omitempty"`
+	CollectionID string                        `json:"-"`
+	FavoriteID   int64                         `json:"-"`
+	Succeeded    map[string]time.Time          `json:"succeeded"`
+	Failed       map[string]failedWriteReceipt `json:"failed,omitempty"`
 }
 
 type favoriteWriteReceiptWire struct {
@@ -106,22 +107,23 @@ type favoriteWriteReceiptWire struct {
 }
 
 func (r favoriteWriteReceipt) MarshalJSON() ([]byte, error) {
-	return json.Marshal(favoriteWriteReceiptWire{CollectionID: fmt.Sprint(r.FavoriteID), Succeeded: r.Succeeded, Failed: r.Failed})
+	id := r.CollectionID
+	if id == "" && r.FavoriteID > 0 {
+		id = strconv.FormatInt(r.FavoriteID, 10)
+	}
+	return json.Marshal(favoriteWriteReceiptWire{CollectionID: id, Succeeded: r.Succeeded, Failed: r.Failed})
 }
 func (r *favoriteWriteReceipt) UnmarshalJSON(payload []byte) error {
 	var wire favoriteWriteReceiptWire
 	if err := json.Unmarshal(payload, &wire); err != nil {
 		return err
 	}
-	id := wire.FavoriteID
-	if wire.CollectionID != "" {
-		parsed, err := strconv.ParseInt(wire.CollectionID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("invalid collection ID: %w", err)
-		}
-		id = parsed
+	id := wire.CollectionID
+	if id == "" && wire.FavoriteID > 0 {
+		id = strconv.FormatInt(wire.FavoriteID, 10)
 	}
-	r.FavoriteID, r.Succeeded, r.Failed = id, wire.Succeeded, wire.Failed
+	legacyID, _ := strconv.ParseInt(id, 10, 64)
+	r.CollectionID, r.FavoriteID, r.Succeeded, r.Failed = id, legacyID, wire.Succeeded, wire.Failed
 	return nil
 }
 
@@ -427,8 +429,13 @@ func (s *conversionState) removeDecision(song music2bb.Song) error {
 }
 
 func (s *conversionState) successfulWrites(favoriteID int64) (map[string]struct{}, error) {
+	return s.successfulTargetWrites(strconv.FormatInt(favoriteID, 10))
+}
+
+func (s *conversionState) successfulTargetWrites(collectionID string) (map[string]struct{}, error) {
 	result := make(map[string]struct{})
-	if s == nil {
+	collectionID = strings.TrimSpace(collectionID)
+	if s == nil || collectionID == "" {
 		return result, nil
 	}
 	s.mu.Lock()
@@ -436,8 +443,8 @@ func (s *conversionState) successfulWrites(favoriteID int64) (map[string]struct{
 	if err := s.loadCheckpointLocked(); err != nil {
 		return nil, err
 	}
-	receipt, ok := s.document.Writes[fmt.Sprint(favoriteID)]
-	if !ok || receipt.FavoriteID != favoriteID {
+	receipt, ok := s.document.Writes[collectionID]
+	if !ok || receipt.CollectionID != collectionID {
 		return result, nil
 	}
 	for bvid := range receipt.Succeeded {
@@ -447,31 +454,44 @@ func (s *conversionState) successfulWrites(favoriteID int64) (map[string]struct{
 }
 
 func (s *conversionState) saveWriteReceipt(item music2bb.WriteReceipt) error {
-	favoriteID, bvid := item.FavoriteID, strings.TrimSpace(item.BVID)
-	if s == nil || favoriteID <= 0 || strings.TrimSpace(bvid) == "" {
+	platform := music2bb.TargetBilibili
+	if s != nil {
+		platform = s.target
+	}
+	return s.saveTargetWriteReceipt(music2bb.TargetWriteReceipt{Platform: platform, CollectionID: strconv.FormatInt(item.FavoriteID, 10), ItemID: item.BVID, Succeeded: item.Succeeded, Reason: item.Reason})
+}
+
+func (s *conversionState) saveTargetWriteReceipt(item music2bb.TargetWriteReceipt) error {
+	collectionID, itemID := strings.TrimSpace(item.CollectionID), strings.TrimSpace(item.ItemID)
+	if s == nil || collectionID == "" || itemID == "" {
 		return nil
+	}
+	if item.Platform != "" && item.Platform != s.target {
+		return fmt.Errorf("write receipt target mismatch")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadCheckpointLocked(); err != nil {
 		return err
 	}
-	key := fmt.Sprint(favoriteID)
+	key := collectionID
 	receipt := s.document.Writes[key]
 	if receipt.Succeeded == nil {
+		legacyID, _ := strconv.ParseInt(collectionID, 10, 64)
 		receipt = favoriteWriteReceipt{
-			FavoriteID: favoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt),
+			CollectionID: collectionID, FavoriteID: legacyID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt),
 		}
 	}
 	if receipt.Failed == nil {
 		receipt.Failed = make(map[string]failedWriteReceipt)
 	}
 	now := s.now().UTC()
-	if item.Succeeded {
-		receipt.Succeeded[bvid] = now
-		delete(receipt.Failed, bvid)
+	succeeded := item.Succeeded || item.Status == music2bb.TargetWriteWritten || item.Status == music2bb.TargetWriteSkipped
+	if succeeded {
+		receipt.Succeeded[itemID] = now
+		delete(receipt.Failed, itemID)
 	} else {
-		receipt.Failed[bvid] = failedWriteReceipt{Reason: item.Reason, UpdatedAt: now}
+		receipt.Failed[itemID] = failedWriteReceipt{Reason: item.Reason, UpdatedAt: now}
 	}
 	s.document.Writes[key] = receipt
 	s.document.UpdatedAt = now
@@ -528,7 +548,10 @@ func (s *conversionState) loadCheckpointLocked() error {
 		document.Writes = make(map[string]favoriteWriteReceipt)
 	}
 	for key, receipt := range document.Writes {
-		if receipt.FavoriteID <= 0 || key != fmt.Sprint(receipt.FavoriteID) {
+		if receipt.CollectionID == "" && receipt.FavoriteID > 0 {
+			receipt.CollectionID = strconv.FormatInt(receipt.FavoriteID, 10)
+		}
+		if strings.TrimSpace(receipt.CollectionID) == "" || key != receipt.CollectionID {
 			s.loadErr = fmt.Errorf("conversion checkpoint %s is corrupt; original file preserved: invalid write receipt destination", s.checkpointPath)
 			return s.loadErr
 		}
@@ -586,6 +609,7 @@ func (s *conversionState) migrateAllLegacyLocked() error {
 			decisionsDir:         filepath.Join(s.configDir, "decisions", "v2", string(music2bb.TargetBilibili)),
 			legacyCheckpointPath: filepath.Join(legacyDir, id+".json"), legacyDecisionsDir: filepath.Join(s.configDir, "decisions", "v1"),
 		}
+		candidate.fingerprint = s.fingerprint
 		if id != s.playlistID {
 			if payload, readErr := os.ReadFile(candidate.legacyCheckpointPath); readErr == nil {
 				var identity struct {
@@ -697,8 +721,12 @@ func mergeLegacyCheckpoint(destination *conversionCheckpoint, legacy conversionC
 	}
 	for key, legacyReceipt := range legacy.Writes {
 		current := destination.Writes[key]
-		if current.FavoriteID == 0 {
-			current = favoriteWriteReceipt{FavoriteID: legacyReceipt.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
+		if current.CollectionID == "" {
+			id := legacyReceipt.CollectionID
+			if id == "" && legacyReceipt.FavoriteID > 0 {
+				id = strconv.FormatInt(legacyReceipt.FavoriteID, 10)
+			}
+			current = favoriteWriteReceipt{CollectionID: id, FavoriteID: legacyReceipt.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
 		}
 		if current.Succeeded == nil {
 			current.Succeeded = make(map[string]time.Time)
@@ -778,8 +806,8 @@ func replayLegacyJournal(filename string, doc *conversionCheckpoint) error {
 			}
 			key := fmt.Sprint(delta.FavoriteID)
 			receipt := doc.Writes[key]
-			if receipt.FavoriteID == 0 {
-				receipt = favoriteWriteReceipt{FavoriteID: delta.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
+			if receipt.CollectionID == "" {
+				receipt = favoriteWriteReceipt{CollectionID: key, FavoriteID: delta.FavoriteID, Succeeded: make(map[string]time.Time), Failed: make(map[string]failedWriteReceipt)}
 			}
 			if receipt.Succeeded == nil {
 				receipt.Succeeded = make(map[string]time.Time)

@@ -67,8 +67,9 @@ type tuiMatchesMsg struct {
 	err      error
 }
 type tuiFavoritesMsg struct {
-	favorites []music2bb.Favorite
-	err       error
+	favorites   []music2bb.Favorite
+	collections []music2bb.TargetCollection
+	err         error
 }
 type tuiSearchMsg struct {
 	requestID  uint64
@@ -77,13 +78,15 @@ type tuiSearchMsg struct {
 	err        error
 }
 type tuiFavoriteCreatedMsg struct {
-	requestID uint64
-	favorite  music2bb.Favorite
-	err       error
+	requestID  uint64
+	favorite   music2bb.Favorite
+	collection music2bb.TargetCollection
+	err        error
 }
 type tuiWriteMsg struct {
-	result music2bb.AddResult
-	err    error
+	result       music2bb.AddResult
+	targetResult music2bb.TargetWriteResult
+	err          error
 }
 type tuiChannelClosedMsg struct{}
 type tuiProgressTickMsg struct{ generation uint64 }
@@ -224,15 +227,21 @@ func (c *tuiController) waitCmd() tea.Cmd {
 
 func (c *tuiController) favoritesCmd(outcomes []music2bb.MatchResult) tea.Cmd {
 	return c.command(func() {
-		if !c.send(tuiPhaseMsg{phase: phaseLogin, text: "正在登录 Bilibili"}) {
+		if !c.send(tuiPhaseMsg{phase: phaseLogin, text: "正在登录目标平台"}) {
 			return
 		}
 		account, loginErr := c.session.prepareWrite(c.ctx, c.observer(), outcomes)
 		if !c.send(tuiAccountMsg{account: account, err: loginErr}) || loginErr != nil {
 			return
 		}
-		favorites, err := c.session.favorites(c.ctx)
-		c.send(tuiFavoritesMsg{favorites: favorites, err: err})
+		collections, err := c.session.collections(c.ctx)
+		favorites := make([]music2bb.Favorite, 0, len(collections))
+		for _, collection := range collections {
+			if id, parseErr := strconv.ParseInt(collection.ID, 10, 64); parseErr == nil {
+				favorites = append(favorites, music2bb.Favorite{ID: id, Title: collection.Title, Count: collection.Count, MediaCount: collection.ItemCount})
+			}
+		}
+		c.send(tuiFavoritesMsg{favorites: favorites, collections: collections, err: err})
 	})
 }
 
@@ -248,6 +257,16 @@ func (c *tuiController) searchCmd(requestID uint64, index int, song music2bb.Son
 	}
 	return c.command(func() {
 		defer c.finishSearch(requestID, cancel)
+		itemID := strings.TrimSpace(strings.TrimPrefix(query, "id:"))
+		if strings.HasPrefix(query, "id:") || strings.HasPrefix(query, "BV") {
+			video, err := c.session.videoDetail(ctx, itemID)
+			var candidates []music2bb.MatchResult
+			if err == nil {
+				candidates = []music2bb.MatchResult{{Song: song, Video: &video, Score: 999, Matched: true, HasSelection: true, ManualOverride: true, SearchStatus: music2bb.SearchStatusCompleted}}
+			}
+			c.send(tuiSearchMsg{requestID: requestID, index: index, candidates: candidates, err: err})
+			return
+		}
 		candidates, err := c.session.search(ctx, song, query, c.observer())
 		c.send(tuiSearchMsg{requestID: requestID, index: index, candidates: candidates, err: err})
 	})
@@ -278,17 +297,25 @@ func (c *tuiController) cancelSearch(requestID uint64) {
 	}
 }
 
-func (c *tuiController) createFavoriteCmd(requestID uint64, request music2bb.CreateFavoriteRequest) tea.Cmd {
+func (c *tuiController) createFavoriteCmd(requestID uint64, request music2bb.CreateCollectionRequest) tea.Cmd {
 	return c.command(func() {
-		favorite, err := c.session.createFavorite(c.ctx, request)
-		c.send(tuiFavoriteCreatedMsg{requestID: requestID, favorite: favorite, err: err})
+		collection, err := c.session.createCollection(c.ctx, request)
+		favorite := music2bb.Favorite{Title: collection.Title, Count: collection.Count, MediaCount: collection.ItemCount}
+		favorite.ID, _ = strconv.ParseInt(collection.ID, 10, 64)
+		c.send(tuiFavoriteCreatedMsg{requestID: requestID, favorite: favorite, collection: collection, err: err})
 	})
 }
 
-func (c *tuiController) writeCmd(favoriteID int64, outcomes []music2bb.MatchResult) tea.Cmd {
+func (c *tuiController) writeCmd(destination any, outcomes []music2bb.MatchResult) tea.Cmd {
 	return c.command(func() {
-		result, err := c.session.write(c.ctx, favoriteID, outcomes, c.observer())
-		c.sendFinal(tuiWriteMsg{result: result, err: err})
+		collectionID := fmt.Sprint(destination)
+		result, err := c.session.writeCollection(c.ctx, collectionID, outcomes, c.observer())
+		legacy := music2bb.AddResult{Succeeded: append([]string(nil), result.Succeeded...), Skipped: append([]string(nil), result.Skipped...)}
+		legacy.FavoriteID, _ = strconv.ParseInt(collectionID, 10, 64)
+		for _, failure := range result.Failed {
+			legacy.Failed = append(legacy.Failed, music2bb.AddFailure{BVID: failure.ItemID, Reason: failure.Reason})
+		}
+		c.sendFinal(tuiWriteMsg{result: legacy, targetResult: result, err: err})
 	})
 }
 
@@ -340,20 +367,23 @@ type tuiModel struct {
 	progressGeneration uint64
 	progressExpanded   bool
 
-	favorites        []music2bb.Favorite
-	favoriteCursor   int
-	selectedFavorite music2bb.Favorite
-	writeResult      music2bb.AddResult
-	writeDone        int
-	writeTotal       int
+	favorites          []music2bb.Favorite
+	collections        []music2bb.TargetCollection
+	favoriteCursor     int
+	selectedFavorite   music2bb.Favorite
+	selectedCollection music2bb.TargetCollection
+	writeResult        music2bb.AddResult
+	writeDone          int
+	writeTotal         int
 
-	overlay       tuiOverlay
-	input         textinput.Model
-	manualInput   textarea.Model
-	searchIndex   int
-	createPrivate bool
-	busy          bool
-	qr            string
+	overlay          tuiOverlay
+	input            textinput.Model
+	manualInput      textarea.Model
+	searchIndex      int
+	createPrivacy    music2bb.CollectionPrivacy
+	busy             bool
+	qr               string
+	authorizationURL string
 
 	nextOverlayRequest     uint64
 	searchRequestID        uint64
@@ -365,7 +395,7 @@ type tuiModel struct {
 func newTUIModel(controller *tuiController) tuiModel {
 	input := textinput.New()
 	input.Prompt = "搜索: "
-	input.Placeholder = "歌名、歌手或 BV 号"
+	input.Placeholder = "歌名、歌手，或 id:目标视频ID"
 	input.SetWidth(56)
 	manual := textarea.New()
 	manual.Placeholder = "每行：歌名 - 歌手"
@@ -379,7 +409,7 @@ func newTUIModel(controller *tuiController) tuiModel {
 		exitCode:      ExitSuccess,
 		dark:          true,
 		colorEnabled:  true,
-		createPrivate: true,
+		createPrivacy: music2bb.CollectionPrivacyPrivate,
 		input:         input,
 		manualInput:   manual,
 	}
@@ -418,6 +448,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.exitCode = exitFor(msg.err)
 		} else {
 			m.account = msg.account
+			m.authorizationURL = ""
 		}
 		return m, m.controller.waitCmd()
 	case tuiSongsMsg:
@@ -468,6 +499,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.searchRequestID = 0
 		m.qr = ""
+		m.authorizationURL = ""
 		progressCmd := m.endProgress(false)
 		m.busy = false
 		m.overlay = overlayNone
@@ -500,12 +532,17 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.validation = "创建收藏夹失败: " + msg.err.Error()
 			return m, m.controller.waitCmd()
 		}
+		if msg.collection.ID == "" && msg.favorite.ID != 0 {
+			msg.collection = music2bb.TargetCollection{Platform: music2bb.TargetBilibili, ID: strconv.FormatInt(msg.favorite.ID, 10), Title: msg.favorite.Title, Count: msg.favorite.Count, ItemCount: msg.favorite.MediaCount}
+		}
 		m.favorites = append(m.favorites, msg.favorite)
+		m.collections = append(m.collections, msg.collection)
 		if !visible {
 			m.validation = fmt.Sprintf("已创建收藏夹「%s」。", msg.favorite.Title)
 			return m, m.controller.waitCmd()
 		}
 		m.selectedFavorite = msg.favorite
+		m.selectedCollection = msg.collection
 		if m.options.yes {
 			cmd := m.beginWrite()
 			return m, tea.Batch(cmd, m.controller.waitCmd())
@@ -609,6 +646,9 @@ func (m *tuiModel) applyObserver(event music2bb.ProgressEvent) {
 	if event.Kind == music2bb.EventQR {
 		m.qr = renderQR(event.QRPayload)
 	}
+	if event.AuthorizationURL != "" {
+		m.authorizationURL = event.AuthorizationURL
+	}
 	if event.Kind == music2bb.EventSong && event.Operation == "match" {
 		m.matchDone = event.Current
 		if len(m.songs) > 0 {
@@ -623,7 +663,7 @@ func (m *tuiModel) applyObserver(event music2bb.ProgressEvent) {
 			}
 		}
 	}
-	if event.Kind == music2bb.EventVideo && event.Operation == "add_favorite" && event.Message != "" {
+	if ((event.Kind == music2bb.EventVideo && event.Operation == "add_favorite") || (event.Kind == music2bb.EventTargetItem && event.Operation == "write_collection")) && event.Message != "" {
 		m.writeDone = event.Current
 		m.writeTotal = event.Total
 		if event.Total > 0 {
@@ -848,19 +888,20 @@ func (m *tuiModel) confirmGroup(unit matchReviewUnit) {
 func (m *tuiModel) updateFavorite(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "up", "k":
-		if len(m.favorites) > 0 {
-			m.favoriteCursor = (m.favoriteCursor - 1 + len(m.favorites)) % len(m.favorites)
+		if len(m.collections) > 0 {
+			m.favoriteCursor = (m.favoriteCursor - 1 + len(m.collections)) % len(m.collections)
 		}
 	case "down", "j":
-		if len(m.favorites) > 0 {
-			m.favoriteCursor = (m.favoriteCursor + 1) % len(m.favorites)
+		if len(m.collections) > 0 {
+			m.favoriteCursor = (m.favoriteCursor + 1) % len(m.collections)
 		}
 	case "enter":
-		if len(m.favorites) == 0 {
+		if len(m.collections) == 0 {
 			m.validation = "没有可用收藏夹；按 n 新建。"
 			return *m, nil
 		}
-		m.selectedFavorite = m.favorites[m.favoriteCursor]
+		m.selectedCollection = m.collections[m.favoriteCursor]
+		m.selectedFavorite = favoriteFromTargetCollection(m.selectedCollection)
 		if m.options.yes {
 			return *m, m.beginWrite()
 		}
@@ -869,7 +910,7 @@ func (m *tuiModel) updateFavorite(key string) (tea.Model, tea.Cmd) {
 	case "n":
 		m.overlay = overlayCreateFavorite
 		m.busy = false
-		m.createPrivate = true
+		m.createPrivacy = music2bb.CollectionPrivacyPrivate
 		m.input.Prompt = "名称: "
 		m.input.Placeholder = "新收藏夹"
 		m.input.SetValue("")
@@ -914,6 +955,7 @@ func (m tuiModel) updateOverlay(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.busy = true
 			m.qr = ""
+			m.authorizationURL = ""
 			m.validation = "正在手动搜索…"
 			m.nextOverlayRequest++
 			m.searchRequestID = m.nextOverlayRequest
@@ -927,7 +969,7 @@ func (m tuiModel) updateOverlay(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case overlayCreateFavorite:
 		if stroke == "ctrl+p" {
-			m.createPrivate = !m.createPrivate
+			m.createPrivacy = nextCollectionPrivacy(m.createPrivacy, m.options.target)
 			return m, nil
 		}
 		if stroke == "enter" && m.favoritePending {
@@ -942,7 +984,7 @@ func (m tuiModel) updateOverlay(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.busy = true
 			m.validation = "正在创建收藏夹…"
-			request := music2bb.CreateFavoriteRequest{Title: title, Private: m.createPrivate}
+			request := m.createCollectionRequest(title)
 			m.nextOverlayRequest++
 			m.favoriteRequestID = m.nextOverlayRequest
 			m.favoriteRequestVisible = true
@@ -971,6 +1013,35 @@ func (m tuiModel) updateOverlay(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func nextCollectionPrivacy(current music2bb.CollectionPrivacy, target music2bb.TargetPlatform) music2bb.CollectionPrivacy {
+	if current == music2bb.CollectionPrivacyPrivate {
+		return music2bb.CollectionPrivacyPublic
+	}
+	if target == music2bb.TargetYouTube && current == music2bb.CollectionPrivacyPublic {
+		return music2bb.CollectionPrivacyUnlisted
+	}
+	return music2bb.CollectionPrivacyPrivate
+}
+
+func collectionPrivacyLabel(privacy music2bb.CollectionPrivacy) string {
+	switch privacy {
+	case music2bb.CollectionPrivacyPublic:
+		return "公开"
+	case music2bb.CollectionPrivacyUnlisted:
+		return "不公开列出"
+	default:
+		return "私密"
+	}
+}
+
+func (m tuiModel) createCollectionRequest(title string) music2bb.CreateCollectionRequest {
+	return music2bb.CreateCollectionRequest{
+		Title:   title,
+		Private: m.createPrivacy == music2bb.CollectionPrivacyPrivate,
+		Privacy: m.createPrivacy,
+	}
+}
+
 func (m *tuiModel) applyFavorites(msg tuiFavoritesMsg) tea.Cmd {
 	if msg.err != nil {
 		m.phase = phaseFavorite
@@ -978,17 +1049,24 @@ func (m *tuiModel) applyFavorites(msg tuiFavoritesMsg) tea.Cmd {
 		return nil
 	}
 	m.favorites = append([]music2bb.Favorite(nil), msg.favorites...)
-	sort.Slice(m.favorites, func(i, j int) bool { return m.favorites[i].ID < m.favorites[j].ID })
+	m.collections = append([]music2bb.TargetCollection(nil), msg.collections...)
+	if len(m.collections) == 0 {
+		for _, favorite := range m.favorites {
+			m.collections = append(m.collections, music2bb.TargetCollection{Platform: music2bb.TargetBilibili, ID: strconv.FormatInt(favorite.ID, 10), Title: favorite.Title, Count: favorite.Count, ItemCount: favorite.MediaCount})
+		}
+	}
+	sort.Slice(m.collections, func(i, j int) bool { return m.collections[i].ID < m.collections[j].ID })
 	m.favoriteCursor = 0
 	m.validation = ""
 	if m.options.favorite != "" {
-		favorite, ok := findFavorite(m.favorites, m.options.favorite)
+		collection, ok := findCollection(m.collections, m.options.favorite)
 		if !ok {
 			m.validation = fmt.Sprintf("未找到收藏夹「%s」；请选择或新建。", m.options.favorite)
 			m.phase = phaseFavorite
 			return nil
 		}
-		m.selectedFavorite = favorite
+		m.selectedCollection = collection
+		m.selectedFavorite = favoriteFromTargetCollection(collection)
 		if m.options.yes {
 			return m.beginWrite()
 		}
@@ -1000,6 +1078,9 @@ func (m *tuiModel) applyFavorites(msg tuiFavoritesMsg) tea.Cmd {
 }
 
 func (m *tuiModel) beginWrite() tea.Cmd {
+	if m.selectedCollection.ID == "" && m.selectedFavorite.ID > 0 {
+		m.selectedCollection = music2bb.TargetCollection{Platform: music2bb.TargetBilibili, ID: strconv.FormatInt(m.selectedFavorite.ID, 10), Title: m.selectedFavorite.Title, Count: m.selectedFavorite.Count, ItemCount: m.selectedFavorite.MediaCount}
+	}
 	m.phase = phaseWrite
 	m.phaseText = "正在写入收藏夹"
 	m.validation = "按 q 可停止剩余写入；已成功项目会保留。"
@@ -1008,7 +1089,7 @@ func (m *tuiModel) beginWrite() tea.Cmd {
 	_, m.writeTotal = selectedOutcomeCounts(m.outcomes)
 	return tea.Batch(
 		m.beginProgress(false),
-		m.controller.writeCmd(m.selectedFavorite.ID, cloneMatchResults(m.outcomes)),
+		m.controller.writeCmd(m.selectedCollection.ID, cloneMatchResults(m.outcomes)),
 	)
 }
 
@@ -1352,10 +1433,13 @@ func (m tuiModel) renderPane(width, height int, active bool, content string) str
 }
 
 func (m tuiModel) renderSongs(width, height int) string {
+	if m.phase == phaseLogin && m.qr != "" {
+		return "登录二维码\n\n" + m.qr
+	}
+	if m.phase == phaseLogin && m.authorizationURL != "" {
+		return "请在浏览器中完成授权：\n\n" + ansi.WrapWc(m.authorizationURL, maxInt(20, width), "")
+	}
 	if len(m.songs) == 0 {
-		if m.qr != "" {
-			return "登录二维码\n\n" + m.qr
-		}
 		return m.phaseText + "\n\n等待歌曲列表…"
 	}
 	if m.phase == phaseReview && len(m.reviewUnits) > 0 {
@@ -1480,6 +1564,9 @@ func (m tuiModel) renderDetails(width, height int) string {
 		if m.qr != "" {
 			text += "\n\n请使用 Bilibili 客户端扫描：\n" + m.qr
 		}
+		if m.authorizationURL != "" {
+			text += "\n\n若浏览器未自动打开，请访问：\n" + ansi.WrapWc(m.authorizationURL, maxInt(20, width), "")
+		}
 		return text
 	case phaseParseFailed:
 		return "自动解析未完成\n\n" + m.validation + "\n\n[r] 重试  [m] 手动输入  [q] 取消"
@@ -1546,16 +1633,16 @@ func (m tuiModel) renderGroupDetails(unit matchReviewUnit, width, height int) st
 func (m tuiModel) renderFavorites() string {
 	var b strings.Builder
 	b.WriteString("选择收藏夹\n\n")
-	if len(m.favorites) == 0 {
+	if len(m.collections) == 0 {
 		b.WriteString("暂无收藏夹。按 n 新建一个私密收藏夹。")
 		return b.String()
 	}
-	for index, favorite := range m.favorites {
+	for index, collection := range m.collections {
 		marker := "  "
 		if index == m.favoriteCursor {
 			marker = "▶ "
 		}
-		fmt.Fprintf(&b, "%s%s  (%d)\n", marker, favorite.Title, favorite.MediaCount)
+		fmt.Fprintf(&b, "%s%s  (%d)\n", marker, collection.Title, collection.ItemCount)
 	}
 	return b.String()
 }
@@ -1586,6 +1673,9 @@ func (m tuiModel) renderOverlay(width, height int) string {
 			if m.qr != "" {
 				content = "请使用 Bilibili 客户端扫描：\n\n" + m.qr
 				footer = "等待扫码登录… · Esc 取消"
+			} else if m.authorizationURL != "" {
+				content = "若浏览器未自动打开，请访问：\n\n" + ansi.WrapWc(m.authorizationURL, maxInt(20, width-12), "")
+				footer = "等待浏览器授权… · Esc 取消"
 			}
 		}
 	case overlayManualSongs:
@@ -1594,10 +1684,7 @@ func (m tuiModel) renderOverlay(width, height int) string {
 		footer = "Ctrl-S 提交 · Esc 关闭"
 	case overlayCreateFavorite:
 		title = "新建收藏夹"
-		visibility := "私密"
-		if !m.createPrivate {
-			visibility = "公开"
-		}
+		visibility := collectionPrivacyLabel(m.createPrivacy)
 		content = m.input.View() + "\n\n可见性: " + visibility
 		footer = "Enter 创建 · Ctrl-P 切换可见性 · Esc 关闭"
 	case overlayHelp:
@@ -1836,6 +1923,24 @@ func findFavorite(favorites []music2bb.Favorite, selector string) (music2bb.Favo
 		}
 	}
 	return music2bb.Favorite{}, false
+}
+
+func findCollection(collections []music2bb.TargetCollection, selector string) (music2bb.TargetCollection, bool) {
+	for _, collection := range collections {
+		if collection.ID == selector {
+			return collection, true
+		}
+	}
+	matches := make([]music2bb.TargetCollection, 0, 1)
+	for _, collection := range collections {
+		if collection.Title == selector {
+			matches = append(matches, collection)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], true
+	}
+	return music2bb.TargetCollection{}, false
 }
 
 func cloneMatchResults(source []music2bb.MatchResult) []music2bb.MatchResult {

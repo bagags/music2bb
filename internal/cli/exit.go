@@ -27,11 +27,11 @@ func exitFor(err error) int {
 		return ExitExtraction
 	}
 	switch music2bb.CategoryOf(err) {
-	case music2bb.ErrorInvalidInput:
+	case music2bb.ErrorInvalidInput, music2bb.ErrorUnsupported:
 		return ExitInvalidInput
 	case music2bb.ErrorAuthentication:
 		return ExitAuthentication
-	case music2bb.ErrorExtraction, music2bb.ErrorBrowser, music2bb.ErrorNetwork:
+	case music2bb.ErrorExtraction, music2bb.ErrorBrowser, music2bb.ErrorNetwork, music2bb.ErrorQuota:
 		return ExitExtraction
 	case music2bb.ErrorNoMatches:
 		return ExitNoMatches

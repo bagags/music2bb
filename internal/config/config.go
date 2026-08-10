@@ -36,15 +36,17 @@ type Options struct {
 
 // Paths contains all state locations used by the Go implementation.
 type Paths struct {
-	Dir                 string
-	CacheDir            string
-	CookieFile          string
-	AnonymousCookieFile string
-	ProfilesDir         string
-	MigrationMarker     string
-	SearchCacheDir      string
-	ConversionsDir      string
-	DecisionsDir        string
+	Dir                   string
+	CacheDir              string
+	CookieFile            string
+	AnonymousCookieFile   string
+	ProfilesDir           string
+	MigrationMarker       string
+	SearchCacheDir        string
+	ConversionsDir        string
+	DecisionsDir          string
+	YouTubeCredentialFile string
+	YouTubeSearchCacheDir string
 }
 
 // MigrationResult reports what happened during the one-time legacy import.
@@ -86,15 +88,17 @@ func Resolve(options Options) (Paths, error) {
 		return Paths{}, fmt.Errorf("resolve cache directory: %w", err)
 	}
 	return Paths{
-		Dir:                 dir,
-		CacheDir:            cacheDir,
-		CookieFile:          filepath.Join(dir, "cookies", "bilibili.json"),
-		AnonymousCookieFile: filepath.Join(dir, "cookies", "bilibili-anonymous.json"),
-		ProfilesDir:         filepath.Join(dir, "profiles"),
-		MigrationMarker:     filepath.Join(dir, migrationMarkerName),
-		SearchCacheDir:      filepath.Join(cacheDir, "search", "v1"),
-		ConversionsDir:      filepath.Join(dir, "conversions", "v1"),
-		DecisionsDir:        filepath.Join(dir, "decisions", "v1"),
+		Dir:                   dir,
+		CacheDir:              cacheDir,
+		CookieFile:            filepath.Join(dir, "cookies", "bilibili.json"),
+		AnonymousCookieFile:   filepath.Join(dir, "cookies", "bilibili-anonymous.json"),
+		ProfilesDir:           filepath.Join(dir, "profiles"),
+		MigrationMarker:       filepath.Join(dir, migrationMarkerName),
+		SearchCacheDir:        filepath.Join(cacheDir, "search", "v1"),
+		ConversionsDir:        filepath.Join(dir, "conversions", "v1"),
+		DecisionsDir:          filepath.Join(dir, "decisions", "v1"),
+		YouTubeCredentialFile: filepath.Join(dir, "credentials", "youtube-oauth.json"),
+		YouTubeSearchCacheDir: filepath.Join(cacheDir, "search", "v2", "youtube"),
 	}, nil
 }
 

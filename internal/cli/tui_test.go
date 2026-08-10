@@ -197,7 +197,7 @@ func TestTUIManualSearchAndPrivateFavoriteCreation(t *testing.T) {
 
 	model.phase = phaseFavorite
 	model = pressTUI(t, model, "n")
-	if !model.createPrivate || model.overlay != overlayCreateFavorite {
+	if model.createPrivacy != music2bb.CollectionPrivacyPrivate || model.overlay != overlayCreateFavorite {
 		t.Fatal("favorite creation was not private by default")
 	}
 	model.input.SetValue("private folder")
@@ -209,6 +209,58 @@ func TestTUIManualSearchAndPrivateFavoriteCreation(t *testing.T) {
 	model = updateTUI(t, model, tuiFavoriteCreatedMsg{requestID: favoriteRequestID, favorite: music2bb.Favorite{ID: 12, Title: "private folder"}})
 	if model.phase != phaseConfirm || model.selectedFavorite.ID != 12 {
 		t.Fatalf("created favorite did not advance: %#v", model.selectedFavorite)
+	}
+}
+
+func TestTUIShowsOAuthAuthorizationURLDuringLogin(t *testing.T) {
+	model, cleanup := testTUIModel(t)
+	defer cleanup()
+	const authorizationURL = "https://example.test/oauth"
+	model = updateTUI(t, model, tuiObserverMsg{event: music2bb.ProgressEvent{
+		Operation: "login", AuthorizationURL: authorizationURL, Message: "Open the authorization URL",
+	}})
+	model.songs = sampleSongs()
+	if rendered := model.renderDetails(70, 20); !strings.Contains(rendered, authorizationURL) || !strings.Contains(rendered, "若浏览器未自动打开") {
+		t.Fatalf("wide login view does not show OAuth fallback URL: %q", rendered)
+	}
+	if rendered := model.renderSongs(60, 20); !strings.Contains(rendered, authorizationURL) {
+		t.Fatalf("compact login view does not show OAuth fallback URL: %q", rendered)
+	}
+}
+
+func TestTUIYouTubeCreationCyclesToUnlistedPrivacy(t *testing.T) {
+	model, cleanup := testTUIModel(t)
+	defer cleanup()
+	model.options.target = music2bb.TargetYouTube
+	model.phase = phaseFavorite
+
+	model = pressTUI(t, model, "n")
+	model = pressTUI(t, model, "ctrl+p")
+	if model.createPrivacy != music2bb.CollectionPrivacyPublic {
+		t.Fatalf("first YouTube privacy toggle = %q", model.createPrivacy)
+	}
+	model = pressTUI(t, model, "ctrl+p")
+	if model.createPrivacy != music2bb.CollectionPrivacyUnlisted {
+		t.Fatalf("second YouTube privacy toggle = %q", model.createPrivacy)
+	}
+	if rendered := model.renderOverlay(100, 24); !strings.Contains(rendered, "不公开列出") {
+		t.Fatalf("unlisted privacy is not rendered: %q", rendered)
+	}
+	request := model.createCollectionRequest("unlisted playlist")
+	if request.Privacy != music2bb.CollectionPrivacyUnlisted || request.Private {
+		t.Fatalf("create request = %#v", request)
+	}
+}
+
+func TestTUIBilibiliCreationKeepsTwoPrivacyStates(t *testing.T) {
+	model, cleanup := testTUIModel(t)
+	defer cleanup()
+	model.phase = phaseFavorite
+	model = pressTUI(t, model, "n")
+	model = pressTUI(t, model, "ctrl+p")
+	model = pressTUI(t, model, "ctrl+p")
+	if model.createPrivacy != music2bb.CollectionPrivacyPrivate {
+		t.Fatalf("Bilibili privacy cycle = %q", model.createPrivacy)
 	}
 }
 
@@ -763,6 +815,9 @@ func pressTUI(t *testing.T, model tuiModel, stroke string) tuiModel {
 		key.Code = tea.KeyTab
 	case "ctrl+s":
 		key.Code = 's'
+		key.Mod = tea.ModCtrl
+	case "ctrl+p":
+		key.Code = 'p'
 		key.Mod = tea.ModCtrl
 	default:
 		key.Code = []rune(stroke)[0]

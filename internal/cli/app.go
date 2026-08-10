@@ -121,16 +121,16 @@ func (a *App) defaults() {
 }
 
 func (a *App) printHelp() {
-	fmt.Fprintln(a.IO.Out, `在线歌单 → Bilibili 收藏夹
+	fmt.Fprintln(a.IO.Out, `在线歌单 → Bilibili 收藏夹 / YouTube 播放列表
 
 用法:
   music2bb convert <playlist-url> [options]
-  music2bb login [--no-qr-login]
-  music2bb logout
+  music2bb login [--target bilibili|youtube] [--no-qr-login]
+  music2bb logout [--target bilibili|youtube]
   music2bb favorites list
   music2bb favorites create <name> [--intro TEXT] [--public]
-  music2bb collections list [--target bilibili]
-  music2bb collections create <name> [--target bilibili] [--intro TEXT] [--public]
+  music2bb collections list [--target bilibili|youtube]
+  music2bb collections create <name> [--target bilibili|youtube] [--intro TEXT] [--privacy private|public|unlisted]
   music2bb browser install|status|clear
   music2bb cache status
   music2bb cache clear --search|--checkpoints|--decisions|--anonymous-identity|--all
@@ -159,6 +159,9 @@ func (a *App) observer(verbose bool) music2bb.Observer {
 				}
 			}
 		default:
+			if event.AuthorizationURL != "" {
+				fmt.Fprintf(a.IO.Out, "请在浏览器中完成授权:\n%s\n", event.AuthorizationURL)
+			}
 			if verbose && event.Message != "" {
 				fmt.Fprintln(a.IO.Err, event.Message)
 			}

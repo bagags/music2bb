@@ -20,28 +20,36 @@ import (
 	"github.com/bagags/music2bb-go/internal/netx"
 	"github.com/bagags/music2bb-go/internal/playlist"
 	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb-go/internal/youtube"
 )
 
 type Options struct {
-	State               config.Options
-	LoadedState         *config.Config
-	RatePerSecond       float64
-	SearchRatePerSecond float64
-	HTTPTimeout         time.Duration
-	Limiter             netx.Limiter
-	SearchLimiter       netx.Limiter
-	KugouHTTP           *http.Client
-	AppleMusicHTTP      *http.Client
-	AccountHTTP         *http.Client
-	SearchHTTP          *http.Client
-	Now                 func() time.Time
-	Sleep               netx.Sleeper
-	CookieStore         bilibili.CookieStore
-	SearchCache         bilibili.SearchCache
-	ProfileLoader       func(string) (string, error)
-	BrowserManager      *browser.Manager
-	BrowserExtractor    playlist.BrowserExtractor
-	BrowserExecutable   string
+	State                    config.Options
+	LoadedState              *config.Config
+	RatePerSecond            float64
+	SearchRatePerSecond      float64
+	HTTPTimeout              time.Duration
+	Limiter                  netx.Limiter
+	SearchLimiter            netx.Limiter
+	KugouHTTP                *http.Client
+	AppleMusicHTTP           *http.Client
+	AccountHTTP              *http.Client
+	SearchHTTP               *http.Client
+	Now                      func() time.Time
+	Sleep                    netx.Sleeper
+	CookieStore              bilibili.CookieStore
+	SearchCache              bilibili.SearchCache
+	YouTubeAPIKey            string
+	YouTubeOAuthClientJSON   []byte
+	YouTubeRegionCode        string
+	YouTubeRelevanceLanguage string
+	YouTubeSafeSearch        string
+	YouTubeHTTP              *http.Client
+	YouTubeCredentialStore   youtube.CredentialStore
+	ProfileLoader            func(string) (string, error)
+	BrowserManager           *browser.Manager
+	BrowserExtractor         playlist.BrowserExtractor
+	BrowserExecutable        string
 }
 
 type Components struct {
@@ -165,16 +173,36 @@ func New(options Options) (*Components, error) {
 	}
 	scorer := matcher.New(matcher.Options{LoadProfile: loadProfile})
 	adapter := &bilibiliAdapter{client: bili}
+	youtubeStore := options.YouTubeCredentialStore
+	if youtubeStore == nil {
+		youtubeStore = youtube.NewFileCredentialStore(state.YouTubeCredentialFile)
+	}
+	youTube, err := youtube.New(youtube.Config{
+		APIKey: options.YouTubeAPIKey, OAuthClientJSON: options.YouTubeOAuthClientJSON,
+		RegionCode: options.YouTubeRegionCode, RelevanceLanguage: options.YouTubeRelevanceLanguage, SafeSearch: options.YouTubeSafeSearch,
+		HTTP: options.YouTubeHTTP, Cache: youtube.NewFileSearchCache(state.YouTubeSearchCacheDir), CredentialStore: youtubeStore,
+		Now: options.Now, Sleep: options.Sleep,
+	})
+	if err != nil {
+		bili.CloseIdleConnections()
+		kugouHTTP.CloseIdleConnections()
+		appleMusicHTTP.CloseIdleConnections()
+		return nil, err
+	}
 	engine, err := service.New(service.Dependencies{
 		Playlist: &playlistAdapter{coordinator: coordinator},
 		Match:    adapter,
 		Account:  adapter,
 		Strategy: scorer,
-		Targets:  []service.TargetRegistration{service.BilibiliTargetRegistrationWithStrategy(adapter, adapter, scorer, scorer)},
-		Now:      options.Now,
+		Targets: []service.TargetRegistration{
+			service.BilibiliTargetRegistrationWithStrategy(adapter, adapter, scorer, scorer),
+			{Platform: service.TargetYouTube, Auth: youTube, Search: youTube, Collections: youTube, Writer: youTube, Strategy: scorer, Identities: []service.SearchIdentity{service.SearchIdentityPublic}},
+		},
+		Now: options.Now,
 	})
 	if err != nil {
 		bili.CloseIdleConnections()
+		youTube.CloseIdleConnections()
 		kugouHTTP.CloseIdleConnections()
 		appleMusicHTTP.CloseIdleConnections()
 		return nil, err
@@ -185,6 +213,7 @@ func New(options Options) (*Components, error) {
 		State:   state,
 		close: func() {
 			bili.CloseIdleConnections()
+			youTube.CloseIdleConnections()
 			kugouHTTP.CloseIdleConnections()
 			appleMusicHTTP.CloseIdleConnections()
 		},

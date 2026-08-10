@@ -33,18 +33,24 @@ func New(cfg Config, options ...Option) (*Engine, error) {
 		}
 	}
 	wiringOptions := wiring.Options{
-		State:               config.Options{Dir: cfg.ConfigDir, CacheDir: cfg.CacheDir},
-		RatePerSecond:       cfg.RatePerSecond,
-		SearchRatePerSecond: cfg.SearchRatePerSecond,
-		HTTPTimeout:         cfg.HTTPTimeout,
-		Limiter:             resolved.limiter,
-		SearchLimiter:       resolved.searchLimiter,
-		SearchCache:         searchCacheToInternal(resolved.searchCache),
-		KugouHTTP:           resolved.http.Kugou,
-		AppleMusicHTTP:      resolved.http.AppleMusic,
-		AccountHTTP:         resolved.http.BilibiliAccount,
-		SearchHTTP:          resolved.http.BilibiliSearch,
-		BrowserExecutable:   cfg.Browser.ExecutablePath,
+		State:                    config.Options{Dir: cfg.ConfigDir, CacheDir: cfg.CacheDir},
+		RatePerSecond:            cfg.RatePerSecond,
+		SearchRatePerSecond:      cfg.SearchRatePerSecond,
+		HTTPTimeout:              cfg.HTTPTimeout,
+		Limiter:                  resolved.limiter,
+		SearchLimiter:            resolved.searchLimiter,
+		SearchCache:              searchCacheToInternal(resolved.searchCache),
+		KugouHTTP:                resolved.http.Kugou,
+		AppleMusicHTTP:           resolved.http.AppleMusic,
+		AccountHTTP:              resolved.http.BilibiliAccount,
+		SearchHTTP:               resolved.http.BilibiliSearch,
+		YouTubeHTTP:              resolved.http.YouTube,
+		YouTubeAPIKey:            cfg.YouTube.APIKey,
+		YouTubeOAuthClientJSON:   append([]byte(nil), cfg.YouTube.OAuthClientJSON...),
+		YouTubeRegionCode:        cfg.YouTube.RegionCode,
+		YouTubeRelevanceLanguage: cfg.YouTube.RelevanceLanguage,
+		YouTubeSafeSearch:        cfg.YouTube.SafeSearch,
+		BrowserExecutable:        cfg.Browser.ExecutablePath,
 	}
 	if resolved.clock != nil {
 		wiringOptions.Now = resolved.clock.Now
@@ -77,6 +83,7 @@ func New(cfg Config, options ...Option) (*Engine, error) {
 		}
 		wiringOptions.LoadedState = &loaded
 		wiringOptions.CookieStore = storageCookieAdapter{storage: resolved.storage}
+		wiringOptions.YouTubeCredentialStore = storageTargetCredentialAdapter{storage: resolved.storage, platform: TargetYouTube}
 		wiringOptions.ProfileLoader = func(name string) (string, error) {
 			current, loadErr := resolved.storage.Load()
 			if loadErr != nil {
@@ -95,6 +102,9 @@ func New(cfg Config, options ...Option) (*Engine, error) {
 	if err != nil {
 		if browser.IsKind(err, browser.ErrorInvalidExecutable) {
 			return nil, &Error{Category: ErrorInvalidInput, Operation: "new", Err: err}
+		}
+		if service.CategoryOf(err) != service.ErrorInternal {
+			return nil, wrapError(err)
 		}
 		return nil, &Error{Category: ErrorInternal, Operation: "new", Err: err}
 	}
@@ -277,6 +287,50 @@ func (a browserExtractorAdapter) ExtractPlaylist(ctx context.Context, source pla
 var _ playlist.BrowserExtractor = browserExtractorAdapter{}
 
 type storageCookieAdapter struct{ storage Storage }
+
+type storageTargetCredentialAdapter struct {
+	storage  Storage
+	platform TargetPlatform
+}
+
+func (a storageTargetCredentialAdapter) Load(ctx context.Context) ([]byte, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	state, err := a.storage.Load()
+	if err != nil {
+		return nil, false, err
+	}
+	payload, ok := state.TargetCredentials[a.platform]
+	return append([]byte(nil), payload...), ok, nil
+}
+
+func (a storageTargetCredentialAdapter) Save(ctx context.Context, payload []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state, err := a.storage.Load()
+	if err != nil {
+		return err
+	}
+	if state.TargetCredentials == nil {
+		state.TargetCredentials = make(map[TargetPlatform][]byte)
+	}
+	state.TargetCredentials[a.platform] = append([]byte(nil), payload...)
+	return a.storage.Save(state)
+}
+
+func (a storageTargetCredentialAdapter) Clear(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state, err := a.storage.Load()
+	if err != nil {
+		return err
+	}
+	delete(state.TargetCredentials, a.platform)
+	return a.storage.Save(state)
+}
 
 func (a storageCookieAdapter) Load() ([]bilibili.CookieRecord, error) {
 	state, err := a.storage.Load()

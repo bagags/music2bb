@@ -148,7 +148,7 @@ func (a *App) cachePaths() (cachePaths, error) {
 		return cachePaths{}, errors.New("persistent state paths are empty")
 	}
 	return cachePaths{
-		search:            filepath.Join(cacheDir, "search", "v1"),
+		search:            filepath.Join(cacheDir, "search"),
 		checkpoints:       statecontract.ConversionsRoot(configDir),
 		decisions:         statecontract.DecisionsRoot(configDir),
 		anonymousIdentity: filepath.Join(configDir, "cookies", "bilibili-anonymous.json"),

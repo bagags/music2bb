@@ -93,7 +93,7 @@ func (s *conversionSession) login(ctx context.Context, observer music2bb.Observe
 	var account music2bb.Account
 	var err error
 	if target := s.targetHandle(); target != nil {
-		generic, loginErr := target.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: s.options.qrLogin}, legacyTargetObserver(observer))
+		generic, loginErr := target.LoginWithTargetOptions(ctx, music2bb.TargetLoginOptions{UseStoredCredentials: true, Interactive: s.options.qrLogin}, legacyTargetObserver(observer))
 		account, err = music2bb.Account{Name: generic.Name}, loginErr
 		account.ID, _ = strconv.ParseInt(generic.ID, 10, 64)
 	} else {
@@ -250,6 +250,9 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 		return nil, err
 	}
 	identity := music2bb.SearchIdentityAnonymous
+	if s.options.target == music2bb.TargetYouTube {
+		identity = music2bb.SearchIdentityPublic
+	}
 	if s.options.searchIdentity == string(music2bb.SearchIdentitySession) {
 		if _, err := s.login(ctx, observer); err != nil {
 			return nil, err
@@ -268,7 +271,7 @@ func (s *conversionSession) matchUnrestored(ctx context.Context, songs []music2b
 	}
 	outcomes, err := s.matchBackend(ctx, songs, baseOptions, observer)
 	s.addRemoteRequests(identity, outcomes)
-	if riskReasonOf(err) == "" || identity == music2bb.SearchIdentitySession || s.options.searchIdentity != "auto" {
+	if s.options.target != music2bb.TargetBilibili || riskReasonOf(err) == "" || identity == music2bb.SearchIdentitySession || s.options.searchIdentity != "auto" {
 		if riskReasonOf(err) != "" {
 			s.blockWrites(riskReasonOf(err))
 		}
@@ -339,6 +342,9 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 		return nil, err
 	}
 	identity := music2bb.SearchIdentityAnonymous
+	if s.options.target == music2bb.TargetYouTube {
+		identity = music2bb.SearchIdentityPublic
+	}
 	if s.options.searchIdentity == string(music2bb.SearchIdentitySession) {
 		if _, err := s.login(ctx, observer); err != nil {
 			return nil, err
@@ -350,7 +356,7 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 		SearchCachePolicy: s.searchCachePolicy(),
 	}
 	candidates, err := s.searchBackend(ctx, song, query, options)
-	if riskReasonOf(err) == "" || s.options.searchIdentity != "auto" {
+	if s.options.target != music2bb.TargetBilibili || riskReasonOf(err) == "" || s.options.searchIdentity != "auto" {
 		if reason := riskReasonOf(err); reason != "" {
 			s.blockWrites(reason)
 		}
@@ -369,7 +375,7 @@ func (s *conversionSession) search(ctx context.Context, song music2bb.Song, quer
 }
 
 func (s *conversionSession) prepareSearchState(ctx context.Context) error {
-	if !s.options.refreshSearch {
+	if !s.options.refreshSearch || s.options.target != music2bb.TargetBilibili {
 		return nil
 	}
 	s.refreshOnce.Do(func() {
@@ -441,6 +447,18 @@ func (s *conversionSession) favorites(ctx context.Context) ([]music2bb.Favorite,
 	return s.backend.ListFavorites(ctx)
 }
 
+func (s *conversionSession) collections(ctx context.Context) ([]music2bb.TargetCollection, error) {
+	if target := s.targetHandle(); target != nil {
+		return target.ListCollections(ctx)
+	}
+	favorites, err := s.backend.ListFavorites(ctx)
+	result := make([]music2bb.TargetCollection, len(favorites))
+	for index, favorite := range favorites {
+		result[index] = music2bb.TargetCollection{Platform: music2bb.TargetBilibili, ID: strconv.FormatInt(favorite.ID, 10), Title: favorite.Title, Count: favorite.Count, ItemCount: favorite.MediaCount}
+	}
+	return result, err
+}
+
 func (s *conversionSession) prepareWrite(ctx context.Context, observer music2bb.Observer, outcomes []music2bb.MatchResult) (music2bb.Account, error) {
 	if err := s.ensureWritesAllowed(); err != nil {
 		return music2bb.Account{}, err
@@ -460,6 +478,117 @@ func (s *conversionSession) createFavorite(ctx context.Context, request music2bb
 		return favoriteFromTargetCollection(collection), err
 	}
 	return s.backend.CreateFavorite(ctx, request)
+}
+
+func (s *conversionSession) createCollection(ctx context.Context, request music2bb.CreateCollectionRequest) (music2bb.TargetCollection, error) {
+	if err := s.ensureWritesAllowed(); err != nil {
+		return music2bb.TargetCollection{}, err
+	}
+	if target := s.targetHandle(); target != nil {
+		return target.CreateCollection(ctx, request)
+	}
+	favorite, err := s.backend.CreateFavorite(ctx, music2bb.CreateFavoriteRequest{Title: request.Title, Intro: request.Intro, Private: request.Private})
+	return music2bb.TargetCollection{Platform: music2bb.TargetBilibili, ID: strconv.FormatInt(favorite.ID, 10), Title: favorite.Title, Count: favorite.Count, ItemCount: favorite.MediaCount}, err
+}
+
+func (s *conversionSession) writeCollection(ctx context.Context, collectionID string, outcomes []music2bb.MatchResult, observer music2bb.Observer) (music2bb.TargetWriteResult, error) {
+	result := music2bb.TargetWriteResult{Platform: s.options.target, CollectionID: collectionID}
+	if err := s.ensureWritesAllowed(); err != nil {
+		return result, err
+	}
+	if err := ensureOutcomesResolved(outcomes); err != nil {
+		return result, err
+	}
+	already, err := s.state.successfulTargetWrites(collectionID)
+	if err != nil {
+		return result, persistentStateError("load write receipts", err)
+	}
+	pending := make([]music2bb.MatchResult, 0, len(outcomes))
+	seen := make(map[string]struct{}, len(outcomes))
+	for _, outcome := range outcomes {
+		if !outcome.HasSelection || outcome.Video == nil || strings.TrimSpace(outcome.Video.BVID) == "" {
+			continue
+		}
+		itemID := outcome.Video.BVID
+		if _, duplicate := seen[itemID]; duplicate {
+			continue
+		}
+		seen[itemID] = struct{}{}
+		if _, done := already[itemID]; done {
+			result.Skipped = append(result.Skipped, itemID)
+			continue
+		}
+		pending = append(pending, outcome)
+	}
+	if len(pending) == 0 {
+		return result, nil
+	}
+	var persistenceMu sync.Mutex
+	var persistenceErr error
+	receiptSeen := make(map[string]struct{})
+	tracking := music2bb.ObserverFunc(func(event music2bb.ProgressEvent) {
+		if event.Kind == music2bb.EventTargetItem && event.Operation == "write_collection" && event.TargetWriteReceipt != nil {
+			item := *event.TargetWriteReceipt
+			persistenceMu.Lock()
+			receiptSeen[string(item.Status)+"\x00"+item.ItemID] = struct{}{}
+			persistenceMu.Unlock()
+			if saveErr := s.state.saveTargetWriteReceipt(item); saveErr != nil {
+				persistenceMu.Lock()
+				if persistenceErr == nil {
+					persistenceErr = persistentStateError("save write receipt", saveErr)
+				}
+				persistenceMu.Unlock()
+			}
+		}
+		if observer != nil {
+			observer.Observe(event)
+		}
+	})
+	target := s.targetHandle()
+	if target == nil {
+		favoriteID, parseErr := strconv.ParseInt(collectionID, 10, 64)
+		if parseErr != nil || favoriteID <= 0 {
+			return result, &music2bb.Error{Category: music2bb.ErrorInvalidInput, Operation: "write", Message: "Bilibili collection ID must be a positive integer"}
+		}
+		legacy, writeErr := s.backend.AddToFavorite(ctx, favoriteID, pending, observer)
+		result.Succeeded, result.Skipped = append(result.Succeeded, legacy.Succeeded...), append(result.Skipped, legacy.Skipped...)
+		for _, failure := range legacy.Failed {
+			result.Failed = append(result.Failed, music2bb.TargetWriteFailure{ItemID: failure.BVID, Reason: failure.Reason})
+		}
+		return result, writeErr
+	}
+	written, writeErr := target.AddToCollection(ctx, collectionID, targetResultsFromMatches(pending, s.options.target), tracking)
+	result.Succeeded = append(result.Succeeded, written.Succeeded...)
+	result.Skipped = append(result.Skipped, written.Skipped...)
+	result.Failed = append(result.Failed, written.Failed...)
+	for _, itemID := range written.Succeeded {
+		key := string(music2bb.TargetWriteWritten) + "\x00" + itemID
+		if _, ok := receiptSeen[key]; ok {
+			continue
+		}
+		if saveErr := s.state.saveTargetWriteReceipt(music2bb.TargetWriteReceipt{Platform: s.options.target, CollectionID: collectionID, ItemID: itemID, Succeeded: true, Status: music2bb.TargetWriteWritten}); saveErr != nil && persistenceErr == nil {
+			persistenceErr = persistentStateError("save write receipt", saveErr)
+		}
+	}
+	for _, itemID := range written.Skipped {
+		key := string(music2bb.TargetWriteSkipped) + "\x00" + itemID
+		if _, ok := receiptSeen[key]; ok {
+			continue
+		}
+		if saveErr := s.state.saveTargetWriteReceipt(music2bb.TargetWriteReceipt{Platform: s.options.target, CollectionID: collectionID, ItemID: itemID, Succeeded: true, Status: music2bb.TargetWriteSkipped}); saveErr != nil && persistenceErr == nil {
+			persistenceErr = persistentStateError("save write receipt", saveErr)
+		}
+	}
+	for _, failure := range written.Failed {
+		key := string(music2bb.TargetWriteFailed) + "\x00" + failure.ItemID
+		if _, ok := receiptSeen[key]; ok {
+			continue
+		}
+		if saveErr := s.state.saveTargetWriteReceipt(music2bb.TargetWriteReceipt{Platform: s.options.target, CollectionID: collectionID, ItemID: failure.ItemID, Status: music2bb.TargetWriteFailed, Reason: failure.Reason}); saveErr != nil && persistenceErr == nil {
+			persistenceErr = persistentStateError("save write receipt", saveErr)
+		}
+	}
+	return result, joinSessionErrors(writeErr, persistenceErr)
 }
 
 func (s *conversionSession) write(ctx context.Context, favoriteID int64, outcomes []music2bb.MatchResult, observer music2bb.Observer) (music2bb.AddResult, error) {
@@ -638,12 +767,12 @@ func targetItemFromVideo(video music2bb.Video, platform music2bb.TargetPlatform)
 	if video.AID != 0 {
 		nativeID = strconv.FormatInt(video.AID, 10)
 	}
-	return music2bb.TargetItem{Platform: platform, ID: video.BVID, NativeID: nativeID, Title: video.Title, Creator: video.Uploader, Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount, DanmakuCount: video.DanmakuCount, Description: video.Description, Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified}
+	return music2bb.TargetItem{Platform: platform, ID: video.BVID, NativeID: nativeID, Title: video.Title, Creator: video.Uploader, Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount, DanmakuCount: video.DanmakuCount, ChannelID: video.ChannelID, LikeCount: video.LikeCount, CommentCount: video.CommentCount, Description: video.Description, Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified}
 }
 
 func videoFromTargetItem(item music2bb.TargetItem) music2bb.Video {
 	aid, _ := strconv.ParseInt(item.NativeID, 10, 64)
-	return music2bb.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
+	return music2bb.Video{Platform: item.Platform, BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, ChannelID: item.ChannelID, LikeCount: item.LikeCount, CommentCount: item.CommentCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
 }
 
 func favoriteFromTargetCollection(collection music2bb.TargetCollection) music2bb.Favorite {

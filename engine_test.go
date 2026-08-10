@@ -194,7 +194,9 @@ func TestTargetBilibiliParityAndUnknownTarget(t *testing.T) {
 	if _, err := engine.Target("unknown"); CategoryOf(err) != ErrorInvalidInput {
 		t.Fatalf("unknown target category = %q, err = %v", CategoryOf(err), err)
 	}
-	if _, err := engine.Target(" bilibili "); CategoryOf(err) != ErrorInvalidInput { t.Fatalf("malformed target category = %q, err = %v", CategoryOf(err), err) }
+	if _, err := engine.Target(" bilibili "); CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("malformed target category = %q, err = %v", CategoryOf(err), err)
+	}
 	handle, err := engine.Target(TargetBilibili)
 	if err != nil {
 		t.Fatal(err)
@@ -883,6 +885,24 @@ func TestErrorUnwrap(t *testing.T) {
 	err := &Error{Category: ErrorNetwork, Operation: "test", Err: cause}
 	if !errors.Is(err, cause) {
 		t.Fatal("typed error does not unwrap")
+	}
+}
+
+func TestInvalidYouTubeSafeSearchIsTypedInputError(t *testing.T) {
+	root := t.TempDir()
+	_, err := New(Config{ConfigDir: root + "/config", CacheDir: root + "/cache", YouTube: YouTubeConfig{SafeSearch: "broken"}}, WithStorage(testStorage()))
+	if CategoryOf(err) != ErrorInvalidInput {
+		t.Fatalf("category = %q, err = %v", CategoryOf(err), err)
+	}
+}
+
+func TestTargetProjectedVideoUsesPlatformURL(t *testing.T) {
+	video := Video{Platform: TargetYouTube, BVID: "video-id"}
+	if got := video.URL(); got != "https://www.youtube.com/watch?v=video-id" {
+		t.Fatalf("URL = %q", got)
+	}
+	if got := (Video{BVID: "BV1"}).URL(); got != "https://www.bilibili.com/video/BV1" {
+		t.Fatalf("legacy URL = %q", got)
 	}
 }
 

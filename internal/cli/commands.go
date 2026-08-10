@@ -15,10 +15,12 @@ func (a *App) runLogin(ctx context.Context, args []string) int {
 	allowQR := true
 	noQR := false
 	var configDir string
+	target := music2bb.TargetBilibili
+	set.Var((*targetPlatformValue)(&target), "target", "目标平台")
 	set.BoolVar(&allowQR, "qr-login", true, "允许扫码登录")
 	set.BoolVar(&noQR, "no-qr-login", false, "禁止扫码登录")
 	set.StringVar(&configDir, "config-dir", "", "配置目录")
-	if err := set.Parse(interspersed(args, map[string]bool{"--config-dir": true})); err != nil {
+	if err := set.Parse(interspersed(args, map[string]bool{"--config-dir": true, "--target": true})); err != nil {
 		if err == flag.ErrHelp {
 			return ExitSuccess
 		}
@@ -30,20 +32,43 @@ func (a *App) runLogin(ctx context.Context, args []string) int {
 	if noQR {
 		allowQR = false
 	}
-	account, err := a.Backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: allowQR, Timeout: 3 * time.Minute}, a.observer(false))
+	if target != music2bb.TargetBilibili && target != music2bb.TargetYouTube {
+		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", target)
+		return ExitInvalidInput
+	}
+	var accountName string
+	var err error
+	if target == music2bb.TargetBilibili {
+		var account music2bb.Account
+		account, err = a.Backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: allowQR, Timeout: 3 * time.Minute}, a.observer(false))
+		accountName = account.Name
+	} else if provider, ok := a.Backend.(interface {
+		Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+	}); ok {
+		var handle *music2bb.Target
+		if handle, err = provider.Target(target); err == nil {
+			var account music2bb.TargetAccount
+			account, err = handle.LoginWithTargetOptions(ctx, music2bb.TargetLoginOptions{UseStoredCredentials: true, Interactive: allowQR, Timeout: 3 * time.Minute}, a.observer(false))
+			accountName = account.Name
+		}
+	} else {
+		err = &music2bb.Error{Category: music2bb.ErrorUnsupported, Operation: "login", Platform: target, Message: "backend does not expose target APIs"}
+	}
 	if err != nil {
 		fmt.Fprintf(a.IO.Err, "登录失败: %v\n", err)
 		return exitFor(err)
 	}
-	fmt.Fprintf(a.IO.Out, "登录成功: %s\n", account.Name)
+	fmt.Fprintf(a.IO.Out, "登录成功: %s\n", accountName)
 	return ExitSuccess
 }
 
 func (a *App) runLogout(ctx context.Context, args []string) int {
 	set := newFlagSet("logout", a.IO.Err)
 	var configDir string
+	target := music2bb.TargetBilibili
+	set.Var((*targetPlatformValue)(&target), "target", "目标平台")
 	set.StringVar(&configDir, "config-dir", "", "配置目录")
-	if err := set.Parse(interspersed(args, map[string]bool{"--config-dir": true})); err != nil {
+	if err := set.Parse(interspersed(args, map[string]bool{"--config-dir": true, "--target": true})); err != nil {
 		if err == flag.ErrHelp {
 			return ExitSuccess
 		}
@@ -53,11 +78,32 @@ func (a *App) runLogout(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.IO.Err, "用法: music2bb logout")
 		return ExitInvalidInput
 	}
-	if err := a.Backend.Logout(ctx); err != nil {
+	if target != music2bb.TargetBilibili && target != music2bb.TargetYouTube {
+		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", target)
+		return ExitInvalidInput
+	}
+	var err error
+	if target == music2bb.TargetBilibili {
+		err = a.Backend.Logout(ctx)
+	} else if provider, ok := a.Backend.(interface {
+		Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+	}); ok {
+		var handle *music2bb.Target
+		if handle, err = provider.Target(target); err == nil {
+			err = handle.Logout(ctx)
+		}
+	} else {
+		err = &music2bb.Error{Category: music2bb.ErrorUnsupported, Operation: "logout", Platform: target, Message: "backend does not expose target APIs"}
+	}
+	if err != nil {
 		fmt.Fprintf(a.IO.Err, "退出登录失败: %v\n", err)
 		return exitFor(err)
 	}
-	fmt.Fprintln(a.IO.Out, "已退出登录（本地 Cookie 已清除）")
+	if target == music2bb.TargetYouTube {
+		fmt.Fprintln(a.IO.Out, "已退出登录（本地 OAuth 凭据已清除；Google 授权未撤销）")
+	} else {
+		fmt.Fprintln(a.IO.Out, "已退出登录（本地 Cookie 已清除）")
+	}
 	return ExitSuccess
 }
 
@@ -128,26 +174,63 @@ func (a *App) runCollections(ctx context.Context, args []string) int {
 	}
 	set := newFlagSet("collections "+args[0], a.IO.Err)
 	target := music2bb.TargetBilibili
-	var intro, configDir string
+	var intro, configDir, privacyValue string
 	var public bool
 	set.Var((*targetPlatformValue)(&target), "target", "目标平台")
 	set.StringVar(&configDir, "config-dir", "", "配置目录")
 	if args[0] == "create" {
 		set.StringVar(&intro, "intro", "", "集合简介")
 		set.BoolVar(&public, "public", false, "设为公开可见")
+		set.StringVar(&privacyValue, "privacy", "", "private|public|unlisted")
 	}
-	values := map[string]bool{"--target": true, "--config-dir": true, "--intro": true}
+	values := map[string]bool{"--target": true, "--config-dir": true, "--intro": true, "--privacy": true}
 	if err := set.Parse(interspersed(args[1:], values)); err != nil {
 		if err == flag.ErrHelp {
 			return ExitSuccess
 		}
 		return ExitInvalidInput
 	}
-	if target != music2bb.TargetBilibili {
+	if target != music2bb.TargetBilibili && target != music2bb.TargetYouTube {
 		fmt.Fprintf(a.IO.Err, "未知目标平台: %s\n", target)
 		return ExitInvalidInput
 	}
-	if _, err := a.Backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: a.IO.Interactive}, a.observer(false)); err != nil {
+	privacy := music2bb.CollectionPrivacy(privacyValue)
+	if args[0] == "create" {
+		if privacy == "" {
+			privacy = music2bb.CollectionPrivacyPrivate
+			if public {
+				privacy = music2bb.CollectionPrivacyPublic
+			}
+		}
+		if privacy != music2bb.CollectionPrivacyPrivate && privacy != music2bb.CollectionPrivacyPublic && privacy != music2bb.CollectionPrivacyUnlisted {
+			fmt.Fprintln(a.IO.Err, "--privacy 必须是 private、public 或 unlisted")
+			return ExitInvalidInput
+		}
+		if public && privacy != music2bb.CollectionPrivacyPublic {
+			fmt.Fprintln(a.IO.Err, "--public 与非 public 的 --privacy 冲突")
+			return ExitInvalidInput
+		}
+	}
+	provider, hasTargets := a.Backend.(interface {
+		Target(music2bb.TargetPlatform) (*music2bb.Target, error)
+	})
+	var handle *music2bb.Target
+	var err error
+	if hasTargets {
+		handle, err = provider.Target(target)
+	}
+	if err != nil {
+		fmt.Fprintf(a.IO.Err, "目标不可用: %v\n", err)
+		return exitFor(err)
+	}
+	if target == music2bb.TargetBilibili && handle == nil {
+		_, err = a.Backend.LoginWithOptions(ctx, music2bb.LoginOptions{UseStoredCookies: true, AllowQR: a.IO.Interactive}, a.observer(false))
+	} else if handle != nil {
+		_, err = handle.LoginWithTargetOptions(ctx, music2bb.TargetLoginOptions{UseStoredCredentials: true, Interactive: a.IO.Interactive}, a.observer(false))
+	} else {
+		err = &music2bb.Error{Category: music2bb.ErrorUnsupported, Operation: "collections", Platform: target, Message: "backend does not expose target APIs"}
+	}
+	if err != nil {
 		fmt.Fprintf(a.IO.Err, "登录失败: %v\n", err)
 		return exitFor(err)
 	}
@@ -156,14 +239,7 @@ func (a *App) runCollections(ctx context.Context, args []string) int {
 		if set.NArg() != 0 {
 			return ExitInvalidInput
 		}
-		if provider, ok := a.Backend.(interface {
-			Target(music2bb.TargetPlatform) (*music2bb.Target, error)
-		}); ok {
-			handle, err := provider.Target(target)
-			if err != nil {
-				fmt.Fprintf(a.IO.Err, "获取集合失败: %v\n", err)
-				return exitFor(err)
-			}
+		if handle != nil {
 			collections, err := handle.ListCollections(ctx)
 			if err != nil {
 				fmt.Fprintf(a.IO.Err, "获取集合失败: %v\n", err)
@@ -188,15 +264,8 @@ func (a *App) runCollections(ctx context.Context, args []string) int {
 			fmt.Fprintln(a.IO.Err, "用法: music2bb collections create <name> [--target bilibili] [--intro TEXT] [--public]")
 			return ExitInvalidInput
 		}
-		if provider, ok := a.Backend.(interface {
-			Target(music2bb.TargetPlatform) (*music2bb.Target, error)
-		}); ok {
-			handle, err := provider.Target(target)
-			if err != nil {
-				fmt.Fprintf(a.IO.Err, "创建集合失败: %v\n", err)
-				return exitFor(err)
-			}
-			collection, err := handle.CreateCollection(ctx, music2bb.CreateCollectionRequest{Title: strings.TrimSpace(set.Arg(0)), Intro: intro, Private: !public})
+		if handle != nil {
+			collection, err := handle.CreateCollection(ctx, music2bb.CreateCollectionRequest{Title: strings.TrimSpace(set.Arg(0)), Intro: intro, Private: privacy == music2bb.CollectionPrivacyPrivate, Privacy: privacy})
 			if err != nil {
 				fmt.Fprintf(a.IO.Err, "创建集合失败: %v\n", err)
 				return exitFor(err)
