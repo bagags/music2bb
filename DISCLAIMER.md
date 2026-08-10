@@ -3,7 +3,7 @@
 ## 项目身份
 
 music2bb 是由社区独立开发和维护的非官方开源项目，不是 Apple、Apple
-Music、酷狗音乐、Bilibili（哔哩哔哩）或本项目所引用的任何其他第三方的官方
+Music、酷狗音乐、Bilibili（哔哩哔哩）、Google、YouTube 或本项目所引用的任何其他第三方的官方
 客户端、产品或服务。本项目与上述第三方无隶属关系，也未获得其认可或背书。
 
 本项目仅用于个人互操作及迁移用户自行选择的歌单，不是内容获取工具。
@@ -19,10 +19,10 @@ music2bb 不下载、上传、托管或解密任何音频或视频媒体内容�
 媒体转发、媒体分发、媒体托管或数字版权管理（DRM）规避功能。
 
 程序仅处理完成歌单转换所需的数据，包括用户提供的公开分享歌单页面及其歌名、
-艺人、专辑、时长等元数据，Bilibili 搜索结果的标题、UP 主、BVID 等元数据和
+艺人、专辑、时长等元数据，Bilibili 或 YouTube 搜索结果的标题、发布者、视频 ID 等元数据和
 标识符，以及由用户明确发起并授权的认证操作。所谓“转换”仅指将歌单中的
-曲目元数据与 Bilibili 上已有视频的元数据进行匹配，并把所选视频的标识符加入
-用户指定的 Bilibili 收藏夹；音视频内容始终由相应第三方服务提供和控制。
+曲目元数据与 Bilibili 或 YouTube 上已有视频的元数据进行匹配，并把所选视频的标识符加入
+用户指定的 Bilibili 收藏夹或 YouTube 播放列表；音视频内容始终由相应第三方服务提供和控制。
 
 ## 第三方服务与用户责任
 
@@ -43,7 +43,7 @@ music2bb 不下载、上传、托管或解密任何音频或视频媒体内容�
 
 music2bb is an unofficial open-source project independently developed and
 maintained by its community. It is not an official client, product, or service
-of Apple, Apple Music, Kugou Music, Bilibili, or any other third party
+of Apple, Apple Music, Kugou Music, Bilibili, Google, YouTube, or any other third party
 referenced by the project, and is not affiliated with or endorsed by any of
 those parties.
 
@@ -65,12 +65,12 @@ transcoding, relaying, distribution, hosting, or digital-rights-management
 
 The program processes only data required for playlist conversion: publicly
 shared playlist and album pages provided by the user and track metadata such as names,
-artists, albums, and durations; Bilibili search-result metadata and identifiers
-such as titles, uploader names, and BVIDs; and authenticated operations
+artists, albums, and durations; Bilibili or YouTube search-result metadata and identifiers
+such as titles, publisher names, and video IDs; and authenticated operations
 explicitly initiated and authorized by the user. “Conversion” means matching
 playlist track metadata to metadata for videos that already exist on Bilibili
-and adding the selected video identifiers to a user-designated Bilibili
-favorites folder. The corresponding third-party services continue to provide
+or YouTube and adding the selected video identifiers to a user-designated
+Bilibili favorites folder or YouTube playlist. The corresponding third-party services continue to provide
 and control all media content.
 
 ## Third-party services and user responsibility

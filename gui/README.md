@@ -4,6 +4,10 @@
 `music2bb` Go engine. It does not start an HTTP server and does not render an
 HTML/JavaScript web UI.
 
+The desktop application currently supports Bilibili as its only output target.
+YouTube search, OAuth, and playlist output are available through the CLI and
+the reusable root Go API, but are intentionally outside this GUI phase.
+
 ## Features
 
 - Parse Kugou, Apple Music playlists and albums, and generic online playlists, including the same

@@ -19,6 +19,7 @@ cmd/music2bb
     ├── internal/playlist
     ├── internal/applemusic
     ├── internal/bilibili
+    ├── internal/youtube
     └── internal/browser
 
 internal/wiring
@@ -27,6 +28,7 @@ internal/wiring
 ├── internal/kugou
 ├── internal/applemusic
 ├── internal/bilibili
+├── internal/youtube
 ├── internal/browser
 ├── internal/matcher
 ├── internal/config
@@ -55,6 +57,7 @@ consumers outside this module.
 | `internal/kugou` | Browser-free Kugou protocol optimization, response parsing, and song cleanup |
 | `internal/applemusic` | Browser-free Apple Music share-page identification and `serialized-server-data` playlist/album extraction |
 | `internal/bilibili` | Authentication, search, WBI signing, cookies, and favorite operations |
+| `internal/youtube` | API-key search/enrichment, desktop OAuth, token storage, playlist operations, and target-specific search caching |
 | `internal/browser` | System-browser discovery, managed Chromium verification, lazy installation, and provider-neutral dynamic-page candidate extraction |
 | `internal/config` | State paths, strict keyword-profile TOML parsing, embedded `default.toml`, and one-time legacy cookie migration |
 | `internal/netx` | Shared HTTP retry, concurrency, and rate-limit behavior |
@@ -75,6 +78,13 @@ The root package returns public snapshots rather than exposing internal models
 or site-client response types. Conversion at the public boundary is deliberate:
 it lets internal representations evolve without silently changing the reusable
 API. Slices and nested values returned by the engine are caller-owned.
+
+Output platforms meet a capability-oriented target contract. Bilibili supplies
+anonymous/session search plus favorites; YouTube supplies public API-key search,
+desktop OAuth, and playlists. Search pagination uses an opaque cursor so the
+Bilibili adapter can retain numbered pages while YouTube passes page tokens
+without exposing either protocol. Unsupported capabilities fail with a typed
+error instead of preventing partial target registration.
 
 Matching depends on a strategy seam rather than a ranking-only interface. A
 mode is the matching algorithm (`standard` or `classical`): it controls query
@@ -125,6 +135,13 @@ Positive pages expire after seven days, empty pages after one hour, and errors
 are not cached. Corrupt search entries are quarantined because they are
 rebuildable.
 
+The YouTube boundary performs one `search.list` request followed by a single
+ordered `videos.list` enrichment for each page. Only the quota-expensive search
+call consumes the per-song remote-request budget. Enriched pages are cached
+under `CacheDir/search/v2/youtube/`; the key includes query, opaque cursor, page
+size, region, relevance language, and safe-search policy, never the API key.
+Positive/empty TTL and corruption behavior match the Bilibili cache.
+
 Keyword profiles live under `ConfigDir/profiles/`. `default.toml` is atomically
 materialized only when missing; custom profiles are never generated. Each
 engine validates and compiles a profile on its first successful use, then keeps
@@ -133,15 +150,17 @@ Filesystem and injected `StoredState.KeywordProfiles` sources feed the same
 strict parser. The legacy `b.txt`, `w.txt`, and `w-up.txt` files are neither
 read nor migrated.
 
-The CLI boundary owns `ConfigDir/conversions/v1/` checkpoints and
-`ConfigDir/decisions/v1/` cross-playlist decisions. Songs align by stable source
-ID rather than position. Checkpoint and decision corruption is fatal and the
+The CLI boundary owns target-isolated `ConfigDir/conversions/v2/<target>/`
+checkpoints and `ConfigDir/decisions/v2/<target>/` cross-playlist decisions while
+continuing to read v1 implicit-Bilibili state. Songs align by stable source ID
+rather than position. Checkpoint and decision corruption is fatal and the
 original file is preserved. Every checkpoint records a matching fingerprint
 containing mode, canonical profile name, and the SHA-256 of the original TOML.
 A missing or changed fingerprint invalidates automatic outcomes while retaining
-manual decisions and favorite-write receipts. Version 1 remains additive:
-write-receipt and fingerprint fields are optional, and no state operation
-overwrites or migrates the existing account-cookie file.
+manual decisions and successful write receipts. The v2 reader accepts numeric
+collection IDs, legacy favorite IDs, and BVID journal entries; new receipt keys
+contain target, string collection ID, and item ID. No state operation overwrites
+or migrates an existing account-cookie file.
 
 Before classical CLI review, songs sharing a catalogue identity and carrying
 split automatic selections use their retained candidates to choose a
@@ -154,18 +173,22 @@ Group membership is not persisted: outcomes and manual overrides remain
 independent per source song, allowing one movement to detach without changing
 the others.
 
-Favorite writes emit a receipt for every completed remote item. The CLI saves
-each receipt atomically inside the playlist checkpoint, keyed by target favorite
-ID, and filters already-successful BVIDs on retry. Failed receipts remain
-observable but are eligible for retry. The write gate requires every song to be
-selected or explicitly skipped and rejects all writes after a session
-risk-control halt; cached candidates remain available for offline review.
+Target writes emit an ordered receipt for every completed or reconciled item,
+with `written`, `skipped`, or `failed` status while retaining the compatibility
+success flag. The CLI saves each receipt atomically inside the playlist
+checkpoint and filters both written and remotely pre-existing items on retry.
+Failed receipts remain observable but are eligible for retry. YouTube writes
+deduplicate by first source occurrence, reconcile ambiguous POST outcomes by
+listing membership, and stop at the first unresolved failure so later items do
+not overtake it. The write gate requires every song to be selected or explicitly
+skipped and rejects Bilibili writes after a session risk-control halt; cached
+candidates remain available for offline review.
 
 `internal/service` defines interfaces at the point where they are consumed and
 continues to receive decoded `model.Song` values. `internal/playlist` sits behind
 that boundary; provider IDs, raw candidates, registries, and optimization
 interfaces do not enter the public package or service API. Concrete Kugou,
-Apple Music, Bilibili, browser, matcher, and storage implementations are
+Apple Music, Bilibili, YouTube, browser, matcher, and storage implementations are
 assembled only in `internal/wiring`. Tests can therefore replace external I/O
 without routing through terminal code.
 
@@ -297,6 +320,9 @@ migration.
   controlled extraction.
 - The `authenticated` tag can create and remove temporary Bilibili resources;
   it additionally requires `MUSIC2BB_RUN_AUTH_CANARY=1`.
+- The `youtube` tag enables separately opt-in YouTube canaries. Search requires
+  `MUSIC2BB_RUN_YOUTUBE_CANARY=1`; stored-credential playlist listing requires
+  `MUSIC2BB_RUN_YOUTUBE_AUTH_CANARY=1`. Neither canary mutates playlists.
 
 ## Extending the system
 

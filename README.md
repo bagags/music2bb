@@ -1,15 +1,15 @@
 # music2bb
 
-将在线歌单转换为 Bilibili 收藏夹的 Go 项目，命令行程序名为 `music2bb`。它会自动识别歌单来源、解析歌曲、并发搜索并评分 Bilibili 视频，再将确认后的结果写入指定收藏夹。
+将在线歌单转换为 Bilibili 收藏夹或 YouTube 播放列表的 Go 项目，命令行程序名为 `music2bb`。它会自动识别歌单来源、解析歌曲，并在所选输出平台搜索、评分和审核视频，再把确认结果写入目标集合。
 
 本仓库最初 fork 自 [`gguage/music-to-bb`](https://github.com/gguage/music-to-bb)，此后以 `music2bb` 名称独立延续开发。
 
 > [!IMPORTANT]
 > music2bb 是独立开发的非官方开源项目，与 Apple、Apple Music、酷狗音乐、
-> Bilibili（哔哩哔哩）或其他被引用的第三方无隶属关系，也未获得其认可或背书。
+> Bilibili（哔哩哔哩）、Google、YouTube 或其他被引用的第三方无隶属关系，也未获得其认可或背书。
 > 本项目仅用于个人互操作及迁移用户自行选择的歌单，不是内容获取工具。程序不
 > 下载、上传、托管或解密任何音视频媒体内容；“转换”仅处理歌单和视频元数据及
-> 标识符，并将用户选定的已有视频标识符加入其 Bilibili 收藏夹。完整声明见
+> 标识符，并将用户选定的已有视频标识符加入其 Bilibili 收藏夹或 YouTube 播放列表。完整声明见
 > [`DISCLAIMER.md`](DISCLAIMER.md)。
 
 ## 功能
@@ -18,6 +18,7 @@
 - 保留酷狗直连 API、页面 JSON、分页、签名和歌曲清理优化
 - 解析用户提供的 Apple Music 公开分享歌单页面及其中的公开元数据，无需 Apple 账号登录
 - 匿名优先的 Bilibili 搜索、隔离的设备 Cookie/账号 Cookie、WBI 签名和按需扫码登录
+- 使用用户自有 Google Cloud 项目的 YouTube 搜索、桌面 OAuth 登录及 private/public/unlisted 播放列表写入
 - 标题、歌手、个人偏好、热度和 UP 主五项权重综合评分
 - 默认 2 个 worker、2 requests/s、每曲 4 次远程请求预算，保持输入与结果顺序
 - 七天搜索缓存、歌单 checkpoint、跨歌单人工决定和幂等收藏夹写入恢复
@@ -60,9 +61,7 @@ go build -trimpath -o music2bb ./cmd/music2bb
 
 ## 原生桌面 GUI
 
-项目现已包含位于 `gui` 的跨平台原生桌面 GUI。它基于 Gio 构建，不启动 Web 服务，也不依赖浏览器界面；歌单导入、Bilibili 匹配与审核、二维码登录、收藏夹写入、浏览器配置和状态管理均可在桌面程序中完成。
-
-GUI 模块尚未迁移到本次破坏性的 mode/profile 公共 API，当前暂时不能构建；本次升级只保证 CLI 与根 Go 模块。以下命令将在 GUI 完成迁移后恢复可用：
+项目现已包含位于 `gui` 的跨平台原生桌面 GUI。它基于 Gio 构建，不启动 Web 服务，也不依赖浏览器界面；歌单导入、Bilibili 匹配与审核、二维码登录、收藏夹写入、浏览器配置和状态管理均可在桌面程序中完成。当前 GUI 明确只支持 Bilibili 输出；YouTube 输出可通过 CLI 和根 Go API 使用。
 
 ```powershell
 cd gui
@@ -97,6 +96,9 @@ music2bb login
 music2bb logout
 music2bb favorites list
 music2bb favorites create <name> [--intro TEXT] [--public]
+music2bb login|logout --target youtube
+music2bb collections list --target bilibili|youtube
+music2bb collections create <name> --target bilibili|youtube [--privacy private|public|unlisted]
 music2bb browser install|status|clear
 music2bb cache status
 music2bb cache clear --search|--checkpoints|--decisions|--anonymous-identity|--all
@@ -127,6 +129,16 @@ music2bb 'https://example.com/playlist'
 music2bb login
 ```
 
+YouTube 需要用户自有的 API key 和 Desktop OAuth client；完整的 Google Cloud 配置、配额和状态说明见 [`docs/youtube.md`](docs/youtube.md)。基本流程：
+
+```bash
+export MUSIC2BB_YOUTUBE_API_KEY='...'
+export MUSIC2BB_YOUTUBE_OAUTH_CLIENT_FILE="$HOME/path/to/client_secret.json"
+music2bb login --target youtube
+music2bb collections create Music --target youtube --privacy private
+music2bb convert '<playlist-url>' --target youtube --collection Music --yes
+```
+
 退出登录并清除本地保存的 Bilibili Cookie：
 
 ```bash
@@ -150,7 +162,7 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 
 当标准输入和标准输出都是终端且 `TERM` 不是 `dumb` 时，`convert` 默认进入全屏工作区。左侧始终按歌单顺序显示所有歌曲及文本状态，右侧显示来源元数据、审核原因、候选分数组成、UP 主、时长、BVID 和链接。小于 `80×20` 时改为单窗格，Tab 在前往下一首待审歌曲时同时切换窗格；小于 `40×12` 时保留退出与调整尺寸处理并显示尺寸提示。
 
-审核快捷键：`←/→` 或 `h/l` 切换歌曲，`↑/↓` 或 `k/j` 切换候选，Enter 接受，Tab 前往下一首待审歌曲，`s` 手动搜索，`x` 跳过，`u` 清除选择，`c` 在所有待审歌曲已选择或跳过后继续，`?` 显示完整帮助，`q` 或 Ctrl-C 取消。写入期间取消会停止剩余操作并在退出全屏后保留一份包含已成功、失败和跳过数量的回执。
+审核快捷键：`←/→` 或 `h/l` 切换歌曲，`↑/↓` 或 `k/j` 切换候选，Enter 接受，Tab 前往下一首待审歌曲，`s` 手动搜索，`x` 跳过，`u` 清除选择，`c` 在所有待审歌曲已选择或跳过后继续，`?` 显示完整帮助，`q` 或 Ctrl-C 取消。新建目标收藏夹时 Ctrl-P 切换可见性；YouTube 支持私密、公开和不公开列出。写入期间取消会停止剩余操作并在退出全屏后保留一份包含已成功、失败和跳过数量的回执。
 
 常用选项：
 
@@ -161,9 +173,11 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 | `--workers` | `2` | 并发匹配数量 |
 | `--search-identity` | `auto` | `auto` 匿名优先，或强制 `anonymous`/`session` |
 | `--search-budget` | `4` | 每首歌每次运行最多远程搜索请求数 |
+| `--target` | `bilibili` | 输出平台：`bilibili` 或 `youtube` |
 | `--classical` | `false` | 使用古典作品导向的匹配 mode；默认是 standard mode |
 | `--profile` | `default` | 选择 `profiles/<name>.toml` 关键词偏好文件，不含 `.toml` 后缀 |
 | `--favorite` | — | 收藏夹 ID 或完整名称 |
+| `--collection` | — | 目标集合 ID 或完整名称；YouTube 必须使用此选项 |
 | `--yes` | `false` | 跳过最终写入确认 |
 | `--browser` | `auto` | `auto`、`never` 或 `always` |
 | `--browser-executable` | 自动发现 | 指定 Chromium 或 Google Chrome 可执行文件；优先于环境变量和自动发现 |
@@ -176,7 +190,7 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 | `--config-dir` | 系统目录 | 指定便携配置目录 |
 | `--verbose`, `-v` | `false` | 输出详细进度 |
 
-管道、CI、屏幕阅读器环境、`TERM=dumb` 或显式 `--no-tui` 会使用相同转换控制器下的文本界面。非交互式写入需要同时指定 `--favorite` 和 `--yes`；如果仍有无法自动解决的歌曲，则必须改在交互终端中逐首选择或跳过。
+管道、CI、屏幕阅读器环境、`TERM=dumb` 或显式 `--no-tui` 会使用相同转换控制器下的文本界面。非交互式写入需要同时指定目标集合（Bilibili 可用 `--favorite`，通用形式为 `--collection`）和 `--yes`；如果仍有无法自动解决的歌曲，则必须改在交互终端中逐首选择或跳过。
 新建 Bilibili 收藏夹默认仅自己可见；如需公开收藏夹，请在 `favorites create` 命令中指定 `--public`。
 
 默认搜索先使用独立的匿名设备状态。匿名 Jar 可以接受 Bilibili 下发的 `buvid` 等设备 Cookie，但永远不会从账号 Jar 复制 `SESSDATA`、`bili_jct` 或其他登录状态。这里的“匿名”表示账号状态隔离，不表示网络匿名：IP、设备 Cookie 和平台设备指纹仍可能影响搜索结果或触发 Bilibili 风控。程序不会自动轮换匿名指纹，也不会用轮换或冷却机制规避平台风控。
@@ -185,7 +199,7 @@ music2bb convert '<playlist-url>' --top-k 5 --manual-review
 
 ## 持久状态与缓存管理
 
-搜索页面缓存在系统缓存目录的 `search/v1/`；正常结果有效七天，空结果有效一小时，错误不缓存。转换 checkpoint 位于配置目录的 `conversions/v1/`，跨歌单人工选择/跳过位于 `decisions/v1/` 且七天后硬过期。匿名设备状态单独保存在 `cookies/bilibili-anonymous.json`，账号 Cookie 仍只保存在 `cookies/bilibili.json`。
+Bilibili 搜索页面缓存在系统缓存目录的 `search/v1/`；YouTube 丰富化页面缓存在 `search/v2/youtube/`。正常结果有效七天，空结果有效一小时，错误不缓存。新的目标隔离 checkpoint 位于配置目录的 `conversions/v2/<target>/`，跨歌单人工选择/跳过位于 `decisions/v2/<target>/` 且七天后硬过期，并继续读取 v1 隐式 Bilibili 状态。匿名设备状态单独保存在 `cookies/bilibili-anonymous.json`，Bilibili 账号 Cookie 只保存在 `cookies/bilibili.json`；YouTube OAuth token 位于 `credentials/youtube-oauth.json`。
 
 每个成功搜索页、完成歌曲、人工决定和收藏夹逐项回执都会原子保存。恢复时按稳定来源歌曲 ID 对齐，因此歌单重排、增删不会使已有进度错位；同一 checkpoint 对同一目标收藏夹已成功写入的 BVID 不会重复提交。checkpoint 还记录 mode、profile 规范名和原始 TOML 的 SHA-256；任一项变化都会废弃旧自动匹配结果，但保留人工决定和收藏夹写入回执。没有指纹的旧 checkpoint 首次读取时也按不匹配处理。普通搜索缓存损坏时会隔离重建，checkpoint 或人工决定损坏则保留原文件并报错。
 
@@ -197,7 +211,7 @@ music2bb cache clear --anonymous-identity
 music2bb cache clear --all
 ```
 
-`cache clear` 只处理显式选择的附加状态；即使使用 `--all` 也不会清除或迁移账号 Cookie。`--refresh-search` 等价于为本次搜索绕过并替换搜索缓存，同时显式重置匿名设备状态；`--fresh` 只忽略转换 checkpoint 和历史人工决定，两者可以组合。
+`cache status` 和 `cache clear --search` 覆盖公共 `search/` 根目录，因此会同时统计或清除 Bilibili v1 与 YouTube v2 搜索缓存。`cache clear` 只处理显式选择的附加状态；即使使用 `--all` 也不会清除或迁移账号 Cookie。`--refresh-search` 等价于为本次搜索绕过并替换搜索缓存，同时显式重置匿名设备状态；`--fresh` 只忽略转换 checkpoint 和历史人工决定，两者可以组合。
 
 ## 匹配配置与审核原因
 
@@ -264,7 +278,7 @@ music2bb browser clear
 
 旧 `b.txt`、`w.txt` 和 `w-up.txt` 已完全失效：程序不会读取、迁移或删除它们。旧 `.cookies/bilibili.json` 仍可在首次迁移时原子复制到新 Cookie 目录；不会修改或删除旧文件。Cookie 文件使用仅所有者可读写权限。
 
-新增状态使用附加式版本化 schema，不覆盖或迁移现有账号 Cookie：搜索页位于缓存目录的 `search/v1/`，转换 checkpoint 位于配置目录的 `conversions/v1/`，人工决定位于 `decisions/v1/`，匿名设备 Cookie 单独位于 `cookies/bilibili-anonymous.json`。损坏的搜索缓存会隔离后重建；损坏的 checkpoint 或人工决定会报错并保留原文件。
+新增状态使用附加式版本化 schema，不覆盖或迁移现有账号 Cookie：Bilibili 搜索页位于缓存目录的 `search/v1/`，YouTube 搜索页位于 `search/v2/youtube/`，目标隔离的转换 checkpoint 和人工决定分别位于配置目录的 `conversions/v2/<target>/` 与 `decisions/v2/<target>/`，匿名设备 Cookie 单独位于 `cookies/bilibili-anonymous.json`。损坏的搜索缓存会隔离后重建；损坏的 checkpoint 或人工决定会报错并保留原文件。
 
 ## Go 后端
 
