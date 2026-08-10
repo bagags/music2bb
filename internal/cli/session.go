@@ -456,7 +456,7 @@ func (s *conversionSession) createFavorite(ctx context.Context, request music2bb
 		return music2bb.Favorite{}, err
 	}
 	if target := s.targetHandle(); target != nil {
-		collection, err := target.CreateCollection(ctx, music2bb.CreateCollectionRequest(request))
+		collection, err := target.CreateCollection(ctx, music2bb.CreateCollectionRequest{Title: request.Title, Intro: request.Intro, Private: request.Private})
 		return favoriteFromTargetCollection(collection), err
 	}
 	return s.backend.CreateFavorite(ctx, request)

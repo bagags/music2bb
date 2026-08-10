@@ -31,7 +31,7 @@ func songsToInternal(songs []Song) []model.Song {
 
 func videoFromInternal(video model.Video) Video {
 	return Video{
-		BVID: video.BVID, AID: video.AID, Title: video.Title, Uploader: video.Uploader,
+		Platform: TargetBilibili, BVID: video.BVID, AID: video.AID, Title: video.Title, Uploader: video.Uploader,
 		Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount,
 		DanmakuCount: video.DanmakuCount, Description: video.Description,
 		Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified,
@@ -197,6 +197,7 @@ func targetItemFromInternal(item service.TargetItem) TargetItem {
 		Platform: TargetPlatform(item.Platform), ID: item.ID, NativeID: item.NativeID,
 		Title: item.Title, Creator: item.Creator, Duration: item.Duration,
 		PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount,
+		ChannelID: item.ChannelID, LikeCount: item.LikeCount, CommentCount: item.CommentCount,
 		Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified,
 	}
 }
@@ -206,6 +207,7 @@ func targetItemToInternal(item TargetItem) service.TargetItem {
 		Platform: service.TargetPlatform(item.Platform), ID: item.ID, NativeID: item.NativeID,
 		Title: item.Title, Creator: item.Creator, Duration: item.Duration,
 		PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount,
+		ChannelID: item.ChannelID, LikeCount: item.LikeCount, CommentCount: item.CommentCount,
 		Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified,
 	}
 }
@@ -285,7 +287,7 @@ func targetOutcomeToInternal(match TargetMatchResult) service.TargetMatchOutcome
 }
 
 func targetCollectionFromInternal(collection service.TargetCollection) TargetCollection {
-	return TargetCollection{Platform: TargetPlatform(collection.Platform), ID: collection.ID, Title: collection.Title, Count: collection.Count, ItemCount: collection.ItemCount}
+	return TargetCollection{Platform: TargetPlatform(collection.Platform), ID: collection.ID, Title: collection.Title, Count: collection.Count, ItemCount: collection.ItemCount, Privacy: CollectionPrivacy(collection.Privacy)}
 }
 
 func targetCollectionsFromInternal(collections []service.TargetCollection) []TargetCollection {
@@ -309,7 +311,7 @@ func genericObserverAdapter(observer Observer) service.Observer {
 		return nil
 	}
 	return service.ObserverFunc(func(event service.ProgressEvent) {
-		converted := ProgressEvent{Kind: EventKind(event.Kind), Operation: event.Operation, Message: event.Message, Current: event.Current, Total: event.Total, QRPayload: event.QRPayload, At: event.At, Platform: TargetPlatform(event.Platform)}
+		converted := ProgressEvent{Kind: EventKind(event.Kind), Operation: event.Operation, Message: event.Message, Current: event.Current, Total: event.Total, QRPayload: event.QRPayload, AuthorizationURL: event.AuthorizationURL, At: event.At, Platform: TargetPlatform(event.Platform)}
 		if event.Song != nil {
 			song := songFromInternal(*event.Song)
 			converted.Song = &song
@@ -327,7 +329,7 @@ func genericObserverAdapter(observer Observer) service.Observer {
 			converted.Collection = &collection
 		}
 		if event.TargetWriteReceipt != nil {
-			receipt := TargetWriteReceipt{Platform: TargetPlatform(event.TargetWriteReceipt.Platform), CollectionID: event.TargetWriteReceipt.CollectionID, ItemID: event.TargetWriteReceipt.ItemID, Succeeded: event.TargetWriteReceipt.Succeeded, Reason: event.TargetWriteReceipt.Reason}
+			receipt := TargetWriteReceipt{Platform: TargetPlatform(event.TargetWriteReceipt.Platform), CollectionID: event.TargetWriteReceipt.CollectionID, ItemID: event.TargetWriteReceipt.ItemID, Succeeded: event.TargetWriteReceipt.Succeeded, Status: TargetWriteStatus(event.TargetWriteReceipt.Status), Reason: event.TargetWriteReceipt.Reason}
 			converted.TargetWriteReceipt = &receipt
 		}
 		observer.Observe(converted)

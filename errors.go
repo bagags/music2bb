@@ -21,6 +21,8 @@ const (
 	ErrorNetwork        ErrorCategory = "network"
 	ErrorCancelled      ErrorCategory = "cancelled"
 	ErrorInternal       ErrorCategory = "internal"
+	ErrorUnsupported    ErrorCategory = "unsupported"
+	ErrorQuota          ErrorCategory = "quota"
 )
 
 type Error struct {

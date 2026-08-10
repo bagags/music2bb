@@ -9,7 +9,19 @@ import (
 
 type TargetPlatform string
 
-const TargetBilibili TargetPlatform = "bilibili"
+const (
+	TargetBilibili TargetPlatform = "bilibili"
+	TargetYouTube  TargetPlatform = "youtube"
+)
+
+type TargetCapabilities struct {
+	Search      bool
+	Strategy    bool
+	Login       bool
+	Collections bool
+	Write       bool
+	Identities  []SearchIdentity
+}
 
 type TargetAccount struct {
 	Platform TargetPlatform
@@ -27,6 +39,9 @@ type TargetItem struct {
 	PlayCount     int64
 	FavoriteCount int64
 	DanmakuCount  int64
+	ChannelID     string
+	LikeCount     int64
+	CommentCount  int64
 	Description   string
 	Tags          []string
 	IsVerified    bool
@@ -68,12 +83,22 @@ type TargetCollection struct {
 	Title     string
 	Count     int
 	ItemCount int
+	Privacy   CollectionPrivacy
 }
+
+type CollectionPrivacy string
+
+const (
+	CollectionPrivacyPrivate  CollectionPrivacy = "private"
+	CollectionPrivacyPublic   CollectionPrivacy = "public"
+	CollectionPrivacyUnlisted CollectionPrivacy = "unlisted"
+)
 
 type CreateCollectionRequest struct {
 	Title   string
 	Intro   string
 	Private bool
+	Privacy CollectionPrivacy
 }
 
 type TargetWriteFailure struct {
@@ -94,13 +119,23 @@ type TargetWriteReceipt struct {
 	CollectionID string
 	ItemID       string
 	Succeeded    bool
+	Status       TargetWriteStatus
 	Reason       string
 }
+
+type TargetWriteStatus string
+
+const (
+	TargetWriteWritten TargetWriteStatus = "written"
+	TargetWriteSkipped TargetWriteStatus = "skipped"
+	TargetWriteFailed  TargetWriteStatus = "failed"
+)
 
 type TargetSearchResponse struct {
 	Items         []TargetItem
 	CacheHit      bool
 	RemoteRequest bool
+	NextCursor    string
 }
 
 type TargetAuthenticator interface {
@@ -145,6 +180,7 @@ type TargetRegistration struct {
 	Collections TargetCollectionManager
 	Writer      TargetWriter
 	Strategy    TargetStrategyResolver
+	Identities  []SearchIdentity
 }
 
 type Account struct {
@@ -153,9 +189,11 @@ type Account struct {
 }
 
 type LoginOptions struct {
-	UseStoredCookies bool
-	AllowQR          bool
-	Timeout          time.Duration
+	UseStoredCookies     bool
+	AllowQR              bool
+	UseStoredCredentials bool
+	Interactive          bool
+	Timeout              time.Duration
 }
 
 type ParseOptions struct {
@@ -225,6 +263,7 @@ type SearchIdentity string
 const (
 	SearchIdentityAnonymous SearchIdentity = "anonymous"
 	SearchIdentitySession   SearchIdentity = "session"
+	SearchIdentityPublic    SearchIdentity = "public"
 )
 
 type SearchCachePolicy string
@@ -326,8 +365,9 @@ type WriteReceipt struct {
 }
 
 type LoginUpdate struct {
-	QRPayload string
-	Status    string
+	QRPayload        string
+	AuthorizationURL string
+	Status           string
 }
 
 type PlaylistClient interface {
@@ -354,7 +394,9 @@ type AnonymousIdentityResetter interface {
 }
 
 type SearchRequest struct {
-	Keyword     string
+	Keyword string
+	Cursor  string
+	// Page is retained for the legacy Bilibili compatibility pipeline.
 	Page        int
 	PageSize    int
 	Identity    SearchIdentity

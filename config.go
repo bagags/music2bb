@@ -67,6 +67,18 @@ type Config struct {
 	Login LoginOptions
 	// Browser supplies defaults used by ParsePlaylist.
 	Browser BrowserOptions
+	// YouTube configures the optional YouTube conversion target.
+	YouTube YouTubeConfig
+}
+
+// YouTubeConfig controls YouTube search and OAuth behavior. New copies the
+// OAuth client JSON before retaining it.
+type YouTubeConfig struct {
+	APIKey            string
+	OAuthClientJSON   []byte
+	RegionCode        string
+	RelevanceLanguage string
+	SafeSearch        string
 }
 
 // LoginOptions controls stored-cookie and QR login behavior.
@@ -74,6 +86,13 @@ type LoginOptions struct {
 	UseStoredCookies bool
 	AllowQR          bool
 	Timeout          time.Duration
+}
+
+// TargetLoginOptions controls stored credentials and interactive target login.
+type TargetLoginOptions struct {
+	UseStoredCredentials bool
+	Interactive          bool
+	Timeout              time.Duration
 }
 
 // BrowserOptions controls browser fallback and system-browser selection.
@@ -135,6 +154,8 @@ const (
 	SearchIdentityAnonymous SearchIdentity = "anonymous"
 	// SearchIdentitySession uses the authenticated account jar and MID cache partition.
 	SearchIdentitySession SearchIdentity = "session"
+	// SearchIdentityPublic uses unauthenticated public API credentials.
+	SearchIdentityPublic SearchIdentity = "public"
 )
 
 // SearchCachePolicy controls persistent search-cache reads and writes.
@@ -184,6 +205,7 @@ type HTTPClients struct {
 	AppleMusic      *http.Client
 	BilibiliAccount *http.Client
 	BilibiliSearch  *http.Client
+	YouTube         *http.Client
 }
 
 type Clock interface {

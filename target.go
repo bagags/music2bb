@@ -45,13 +45,28 @@ func validTargetPlatform(platform TargetPlatform) bool {
 // Platform returns the resolved target identifier.
 func (t *Target) Platform() TargetPlatform { return t.platform }
 
+// Capabilities reports the operations and search identities supported by the target.
+func (t *Target) Capabilities() TargetCapabilities {
+	value := t.engine.service.TargetCapabilities(service.TargetPlatform(t.platform))
+	result := TargetCapabilities{Search: value.Search, Strategy: value.Strategy, Login: value.Login, Collections: value.Collections, Write: value.Write}
+	for _, identity := range value.Identities {
+		result.Identities = append(result.Identities, SearchIdentity(identity))
+	}
+	return result
+}
+
 func (t *Target) Login(ctx context.Context, observer Observer) (TargetAccount, error) {
 	return t.LoginWithOptions(ctx, t.engine.loginDefaults, observer)
 }
 
 func (t *Target) LoginWithOptions(ctx context.Context, options LoginOptions, observer Observer) (TargetAccount, error) {
+	return t.LoginWithTargetOptions(ctx, TargetLoginOptions{UseStoredCredentials: options.UseStoredCookies, Interactive: options.AllowQR, Timeout: options.Timeout}, observer)
+}
+
+// LoginWithTargetOptions authenticates using target-neutral credential semantics.
+func (t *Target) LoginWithTargetOptions(ctx context.Context, options TargetLoginOptions, observer Observer) (TargetAccount, error) {
 	account, err := t.engine.service.TargetLogin(ctx, service.TargetPlatform(t.platform), service.LoginOptions{
-		UseStoredCookies: options.UseStoredCookies, AllowQR: options.AllowQR, Timeout: options.Timeout,
+		UseStoredCredentials: options.UseStoredCredentials, Interactive: options.Interactive, Timeout: options.Timeout,
 	}, genericObserverAdapter(observer))
 	return TargetAccount{Platform: t.platform, ID: account.ID, Name: account.Name}, wrapError(err)
 }
@@ -95,7 +110,7 @@ func (t *Target) ListCollections(ctx context.Context) ([]TargetCollection, error
 
 func (t *Target) CreateCollection(ctx context.Context, request CreateCollectionRequest) (TargetCollection, error) {
 	collection, err := t.engine.service.TargetCreateCollection(ctx, service.TargetPlatform(t.platform), service.CreateCollectionRequest{
-		Title: request.Title, Intro: request.Intro, Private: request.Private,
+		Title: request.Title, Intro: request.Intro, Private: request.Private, Privacy: service.CollectionPrivacy(request.Privacy),
 	})
 	return targetCollectionFromInternal(collection), wrapError(err)
 }

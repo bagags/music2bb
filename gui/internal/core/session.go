@@ -309,7 +309,7 @@ func (s *Session) CreateFavorite(ctx context.Context, request music2bb.CreateFav
 		return music2bb.Favorite{}, err
 	}
 	if target := s.targetHandle(); target != nil {
-		collection, err := target.CreateCollection(ctx, music2bb.CreateCollectionRequest(request))
+		collection, err := target.CreateCollection(ctx, music2bb.CreateCollectionRequest{Title: request.Title, Intro: request.Intro, Private: request.Private})
 		return favoriteFromCollection(collection), err
 	}
 	return s.backend.CreateFavorite(ctx, request)
@@ -477,11 +477,11 @@ func targetItemFromVideo(video music2bb.Video, platform music2bb.TargetPlatform)
 	if video.AID != 0 {
 		native = strconv.FormatInt(video.AID, 10)
 	}
-	return music2bb.TargetItem{Platform: platform, ID: video.BVID, NativeID: native, Title: video.Title, Creator: video.Uploader, Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount, DanmakuCount: video.DanmakuCount, Description: video.Description, Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified}
+	return music2bb.TargetItem{Platform: platform, ID: video.BVID, NativeID: native, Title: video.Title, Creator: video.Uploader, Duration: video.Duration, PlayCount: video.PlayCount, FavoriteCount: video.FavoriteCount, DanmakuCount: video.DanmakuCount, ChannelID: video.ChannelID, LikeCount: video.LikeCount, CommentCount: video.CommentCount, Description: video.Description, Tags: append([]string(nil), video.Tags...), IsVerified: video.IsVerified}
 }
 func videoFromTargetItem(item music2bb.TargetItem) music2bb.Video {
 	aid, _ := strconv.ParseInt(item.NativeID, 10, 64)
-	return music2bb.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
+	return music2bb.Video{Platform: item.Platform, BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, ChannelID: item.ChannelID, LikeCount: item.LikeCount, CommentCount: item.CommentCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
 }
 func favoriteFromCollection(value music2bb.TargetCollection) music2bb.Favorite {
 	id, _ := strconv.ParseInt(value.ID, 10, 64)

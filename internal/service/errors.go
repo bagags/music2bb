@@ -18,6 +18,8 @@ const (
 	ErrorNetwork        ErrorCategory = "network"
 	ErrorCancelled      ErrorCategory = "cancelled"
 	ErrorInternal       ErrorCategory = "internal"
+	ErrorUnsupported    ErrorCategory = "unsupported"
+	ErrorQuota          ErrorCategory = "quota"
 )
 
 type OperationError struct {
@@ -45,6 +47,12 @@ func (e *OperationError) Error() string {
 }
 
 func (e *OperationError) Unwrap() error { return e.Err }
+
+// BatchFatal stops remaining target-search work when retrying other songs
+// cannot repair a configuration, authentication, quota, or capability error.
+func (e *OperationError) BatchFatal() bool {
+	return e != nil && (e.Category == ErrorInvalidInput || e.Category == ErrorAuthentication || e.Category == ErrorQuota || e.Category == ErrorUnsupported)
+}
 
 func CategoryOf(err error) ErrorCategory {
 	var operationErr *OperationError

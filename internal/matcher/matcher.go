@@ -121,20 +121,29 @@ func (m targetMatcher) QueryPhases(song model.Song) []service.QueryPhase {
 }
 func (m targetMatcher) Rank(song model.Song, items []service.TargetItem, total int) []service.TargetMatchResult {
 	videos := make([]model.Video, len(items))
+	byID := make(map[string]service.TargetItem, len(items))
 	for index, item := range items {
+		byID[item.ID] = item
 		aid, _ := strconv.ParseInt(item.NativeID, 10, 64)
-		videos[index] = model.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: item.FavoriteCount, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
+		popularity := item.FavoriteCount
+		if item.Platform == service.TargetYouTube {
+			popularity = item.LikeCount
+		}
+		videos[index] = model.Video{BVID: item.ID, AID: aid, Title: item.Title, Uploader: item.Creator, Duration: item.Duration, PlayCount: item.PlayCount, FavoriteCount: popularity, DanmakuCount: item.DanmakuCount, Description: item.Description, Tags: append([]string(nil), item.Tags...), IsVerified: item.IsVerified}
 	}
 	legacy := m.legacy.Rank(song, videos, total)
 	result := make([]service.TargetMatchResult, len(legacy))
 	for index, value := range legacy {
 		converted := service.TargetMatchResult{Song: value.Song, Score: value.Score, TitleScore: value.TitleScore, ArtistScore: value.ArtistScore, PreferenceScore: value.PreferenceScore, PopularityScore: value.PopularityScore, CreatorScore: value.UploaderScore, Matched: value.Matched, ManualOverride: value.ManualOverride, ReviewReason: value.ReviewReason}
 		if value.Video != nil {
-			native := ""
-			if value.Video.AID != 0 {
-				native = strconv.FormatInt(value.Video.AID, 10)
+			item, ok := byID[value.Video.BVID]
+			if !ok {
+				native := ""
+				if value.Video.AID != 0 {
+					native = strconv.FormatInt(value.Video.AID, 10)
+				}
+				item = service.TargetItem{Platform: service.TargetBilibili, ID: value.Video.BVID, NativeID: native, Title: value.Video.Title, Creator: value.Video.Uploader, Duration: value.Video.Duration, PlayCount: value.Video.PlayCount, FavoriteCount: value.Video.FavoriteCount, DanmakuCount: value.Video.DanmakuCount, Description: value.Video.Description, Tags: append([]string(nil), value.Video.Tags...), IsVerified: value.Video.IsVerified}
 			}
-			item := service.TargetItem{Platform: service.TargetBilibili, ID: value.Video.BVID, NativeID: native, Title: value.Video.Title, Creator: value.Video.Uploader, Duration: value.Video.Duration, PlayCount: value.Video.PlayCount, FavoriteCount: value.Video.FavoriteCount, DanmakuCount: value.Video.DanmakuCount, Description: value.Video.Description, Tags: append([]string(nil), value.Video.Tags...), IsVerified: value.Video.IsVerified}
 			converted.Item = &item
 		}
 		result[index] = converted

@@ -15,8 +15,11 @@ func validateTargetRegistration(r TargetRegistration) error {
 	if !validTargetPlatform(r.Platform) {
 		return &OperationError{Category: ErrorInvalidInput, Operation: "new", Platform: r.Platform, Message: fmt.Sprintf("invalid target platform %q", r.Platform)}
 	}
-	if r.Auth == nil || r.Search == nil || r.Collections == nil || r.Writer == nil || r.Strategy == nil {
-		return &OperationError{Category: ErrorInvalidInput, Operation: "new", Platform: r.Platform, Message: "all target dependencies are required"}
+	if (r.Search == nil) != (r.Strategy == nil) {
+		return &OperationError{Category: ErrorInvalidInput, Operation: "new", Platform: r.Platform, Message: "target search and strategy must be registered together"}
+	}
+	if r.Auth == nil && r.Search == nil && r.Collections == nil && r.Writer == nil {
+		return &OperationError{Category: ErrorInvalidInput, Operation: "new", Platform: r.Platform, Message: "at least one target capability is required"}
 	}
 	return nil
 }
@@ -43,6 +46,22 @@ func (e *Engine) HasTarget(platform TargetPlatform) bool {
 	return ok
 }
 
+func (e *Engine) TargetCapabilities(platform TargetPlatform) TargetCapabilities {
+	target, ok := e.targets[platform]
+	if !ok {
+		return TargetCapabilities{}
+	}
+	return TargetCapabilities{
+		Search: target.Search != nil, Strategy: target.Strategy != nil, Login: target.Auth != nil,
+		Collections: target.Collections != nil, Write: target.Writer != nil,
+		Identities: append([]SearchIdentity(nil), target.Identities...),
+	}
+}
+
+func unsupported(platform TargetPlatform, operation string) error {
+	return &OperationError{Category: ErrorUnsupported, Operation: operation, Platform: platform, Message: fmt.Sprintf("target %q does not support this operation", platform)}
+}
+
 func (e *Engine) target(platform TargetPlatform, operation string) (TargetRegistration, error) {
 	registration, ok := e.targets[platform]
 	if !ok || strings.TrimSpace(string(platform)) == "" {
@@ -56,13 +75,16 @@ func (e *Engine) TargetLogin(ctx context.Context, platform TargetPlatform, opts 
 	if err != nil {
 		return TargetAccount{}, err
 	}
+	if target.Auth == nil {
+		return TargetAccount{}, unsupported(platform, "login")
+	}
 	updates := serial(observer, e.now)
 	account, err := target.Auth.Login(ctx, opts, func(update LoginUpdate) {
 		kind := EventProgress
 		if update.QRPayload != "" {
 			kind = EventQR
 		}
-		updates.emit(ProgressEvent{Kind: kind, Platform: platform, Operation: "login", Message: update.Status, QRPayload: update.QRPayload})
+		updates.emit(ProgressEvent{Kind: kind, Platform: platform, Operation: "login", Message: update.Status, QRPayload: update.QRPayload, AuthorizationURL: update.AuthorizationURL})
 	})
 	if err != nil {
 		return TargetAccount{}, targetError(platform, classifyContext("login", ErrorAuthentication, err))
@@ -76,6 +98,9 @@ func (e *Engine) TargetLogout(ctx context.Context, platform TargetPlatform) erro
 	if err != nil {
 		return err
 	}
+	if target.Auth == nil {
+		return unsupported(platform, "logout")
+	}
 	return targetError(platform, classifyContext("logout", ErrorInternal, target.Auth.Logout(ctx)))
 }
 
@@ -86,7 +111,7 @@ func (e *Engine) TargetResetIdentity(ctx context.Context, platform TargetPlatfor
 	}
 	resetter, ok := target.Search.(TargetIdentityResetter)
 	if !ok {
-		return &OperationError{Category: ErrorInternal, Operation: "reset identity", Platform: platform, Message: "target does not support identity reset"}
+		return unsupported(platform, "reset identity")
 	}
 	return targetError(platform, classifyContext("reset identity", ErrorInternal, resetter.ResetIdentity(ctx)))
 }
@@ -109,12 +134,20 @@ func (e *Engine) resolveTargetStrategy(target TargetRegistration, operation stri
 	return strategy, nil
 }
 
-func validateTargetSearchOptions(platform TargetPlatform, operation string, identity SearchIdentity, policy SearchCachePolicy) error {
-	if identity != SearchIdentityAnonymous && identity != SearchIdentitySession {
-		return &OperationError{Category: ErrorInvalidInput, Operation: operation, Platform: platform, Message: fmt.Sprintf("unknown search identity %q", identity)}
+func validateTargetSearchOptions(target TargetRegistration, operation string, identity SearchIdentity, policy SearchCachePolicy) error {
+	allowed := target.Identities
+	if len(allowed) == 0 {
+		allowed = []SearchIdentity{SearchIdentityAnonymous, SearchIdentitySession}
+	}
+	valid := false
+	for _, candidate := range allowed {
+		valid = valid || identity == candidate
+	}
+	if !valid {
+		return &OperationError{Category: ErrorInvalidInput, Operation: operation, Platform: target.Platform, Message: fmt.Sprintf("unsupported search identity %q", identity)}
 	}
 	if policy != SearchCacheDefault && policy != SearchCacheBypass && policy != SearchCacheRefresh {
-		return &OperationError{Category: ErrorInvalidInput, Operation: operation, Platform: platform, Message: fmt.Sprintf("unknown search cache policy %q", policy)}
+		return &OperationError{Category: ErrorInvalidInput, Operation: operation, Platform: target.Platform, Message: fmt.Sprintf("unknown search cache policy %q", policy)}
 	}
 	return nil
 }
@@ -124,6 +157,9 @@ func (e *Engine) TargetMatch(ctx context.Context, platform TargetPlatform, songs
 	if err != nil {
 		return nil, err
 	}
+	if target.Search == nil || target.Strategy == nil {
+		return nil, unsupported(platform, "match")
+	}
 	if len(songs) == 0 {
 		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "match", Platform: platform, Message: "songs are required"}
 	}
@@ -132,7 +168,10 @@ func (e *Engine) TargetMatch(ctx context.Context, platform TargetPlatform, songs
 		return nil, err
 	}
 	opts = opts.normalized()
-	if err := validateTargetSearchOptions(platform, "match", opts.SearchIdentity, opts.SearchCachePolicy); err != nil {
+	if opts.SearchIdentity == SearchIdentityAnonymous && len(target.Identities) == 1 {
+		opts.SearchIdentity = target.Identities[0]
+	}
+	if err := validateTargetSearchOptions(target, "match", opts.SearchIdentity, opts.SearchCachePolicy); err != nil {
 		return nil, err
 	}
 	if opts.Workers > len(songs) {
@@ -192,6 +231,9 @@ func (e *Engine) TargetMatch(ctx context.Context, platform TargetPlatform, songs
 	if reason := riskControlReason(cause); reason != "" {
 		return outcomes, &BatchError{Category: ErrorNetwork, Platform: platform, HaltReason: reason, SearchIdentity: opts.SearchIdentity}
 	}
+	if cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+		return outcomes, targetError(platform, cause)
+	}
 	var failures []ItemFailure
 	for _, outcome := range outcomes {
 		if outcome.Failure != nil {
@@ -209,16 +251,21 @@ func (e *Engine) targetMatchSong(ctx context.Context, target TargetRegistration,
 	queries := flattenQueries(strategy.QueryPhases(song))
 	items := make([]TargetItem, 0)
 	seen := make(map[string]struct{})
+	cursors := make(map[string]string, len(queries))
+	exhausted := make(map[string]bool, len(queries))
 	var lastErr error
 	budgetLimited := false
-	for page := 1; page <= opts.SearchPages; page++ {
+	for page := 0; page < opts.SearchPages; page++ {
 		for _, query := range queries {
+			if exhausted[query] {
+				continue
+			}
 			cacheOnly := outcome.RemoteRequests >= opts.SearchBudget
 			if cacheOnly && opts.SearchCachePolicy != SearchCacheDefault {
 				budgetLimited = true
 				break
 			}
-			response, err := target.Search.Search(ctx, SearchRequest{Keyword: query, Page: page, PageSize: 20, Identity: opts.SearchIdentity, CachePolicy: opts.SearchCachePolicy, CacheOnly: cacheOnly})
+			response, err := target.Search.Search(ctx, SearchRequest{Keyword: query, Cursor: cursors[query], PageSize: 20, Identity: opts.SearchIdentity, CachePolicy: opts.SearchCachePolicy, CacheOnly: cacheOnly})
 			if isSearchCacheMiss(err) {
 				budgetLimited = true
 				continue
@@ -250,6 +297,11 @@ func (e *Engine) targetMatchSong(ctx context.Context, target TargetRegistration,
 					return outcome, err
 				}
 				continue
+			}
+			if response.NextCursor == "" {
+				exhausted[query] = true
+			} else {
+				cursors[query] = response.NextCursor
 			}
 			for _, item := range response.Items {
 				item.Platform = target.Platform
@@ -314,6 +366,9 @@ func (e *Engine) TargetSearchCandidates(ctx context.Context, platform TargetPlat
 	if err != nil {
 		return nil, err
 	}
+	if target.Search == nil || target.Strategy == nil {
+		return nil, unsupported(platform, "search")
+	}
 	if strings.TrimSpace(query) == "" {
 		return nil, &OperationError{Category: ErrorInvalidInput, Operation: "search", Platform: platform, Message: "query is required"}
 	}
@@ -322,17 +377,20 @@ func (e *Engine) TargetSearchCandidates(ctx context.Context, platform TargetPlat
 	}
 	if options.SearchIdentity == "" {
 		options.SearchIdentity = SearchIdentityAnonymous
+		if len(target.Identities) == 1 {
+			options.SearchIdentity = target.Identities[0]
+		}
 	}
-	if err := validateTargetSearchOptions(platform, "search", options.SearchIdentity, options.SearchCachePolicy); err != nil {
+	if err := validateTargetSearchOptions(target, "search", options.SearchIdentity, options.SearchCachePolicy); err != nil {
 		return nil, err
 	}
 	strategy, err := e.resolveTargetStrategy(target, "search", MatchOptions{Mode: options.Mode, Profile: options.Profile, Weights: options.Weights})
 	if err != nil {
 		return nil, err
 	}
-	response, err := target.Search.Search(ctx, SearchRequest{Keyword: query, Page: 1, PageSize: options.Limit, Identity: options.SearchIdentity, CachePolicy: options.SearchCachePolicy})
+	response, err := target.Search.Search(ctx, SearchRequest{Keyword: query, PageSize: options.Limit, Identity: options.SearchIdentity, CachePolicy: options.SearchCachePolicy})
 	if err != nil {
-		return nil, &OperationError{Category: ErrorNetwork, Operation: "search", Platform: platform, Err: err, RiskReason: riskControlReason(err), SearchIdentity: options.SearchIdentity}
+		return nil, targetError(platform, classifyContext("search", ErrorNetwork, err))
 	}
 	for index := range response.Items {
 		response.Items[index].Platform = platform
@@ -344,6 +402,9 @@ func (e *Engine) TargetItemDetail(ctx context.Context, platform TargetPlatform, 
 	target, err := e.target(platform, "item detail")
 	if err != nil {
 		return TargetItem{}, err
+	}
+	if target.Search == nil {
+		return TargetItem{}, unsupported(platform, "item detail")
 	}
 	if strings.TrimSpace(itemID) == "" {
 		return TargetItem{}, &OperationError{Category: ErrorInvalidInput, Operation: "item detail", Platform: platform, Message: "item ID is required"}
@@ -357,6 +418,9 @@ func (e *Engine) TargetListCollections(ctx context.Context, platform TargetPlatf
 	target, err := e.target(platform, "list collections")
 	if err != nil {
 		return nil, err
+	}
+	if target.Collections == nil {
+		return nil, unsupported(platform, "list collections")
 	}
 	values, err := target.Collections.ListCollections(ctx)
 	if err != nil {
@@ -375,8 +439,21 @@ func (e *Engine) TargetCreateCollection(ctx context.Context, platform TargetPlat
 	if err != nil {
 		return TargetCollection{}, err
 	}
+	if target.Collections == nil {
+		return TargetCollection{}, unsupported(platform, "create collection")
+	}
 	if strings.TrimSpace(request.Title) == "" {
 		return TargetCollection{}, &OperationError{Category: ErrorInvalidInput, Operation: "create collection", Platform: platform, Message: "title is required"}
+	}
+	if request.Privacy == "" {
+		if request.Private {
+			request.Privacy = CollectionPrivacyPrivate
+		} else {
+			request.Privacy = CollectionPrivacyPublic
+		}
+	}
+	if request.Privacy != CollectionPrivacyPrivate && request.Privacy != CollectionPrivacyPublic && request.Privacy != CollectionPrivacyUnlisted {
+		return TargetCollection{}, &OperationError{Category: ErrorInvalidInput, Operation: "create collection", Platform: platform, Message: fmt.Sprintf("unknown collection privacy %q", request.Privacy)}
 	}
 	value, err := target.Collections.CreateCollection(ctx, request)
 	value.Platform = platform
@@ -388,6 +465,9 @@ func (e *Engine) TargetAddToCollection(ctx context.Context, platform TargetPlatf
 	if err != nil {
 		return TargetWriteResult{}, err
 	}
+	if target.Writer == nil {
+		return TargetWriteResult{}, unsupported(platform, "write collection")
+	}
 	if strings.TrimSpace(collectionID) == "" {
 		return TargetWriteResult{}, &OperationError{Category: ErrorInvalidInput, Operation: "write collection", Platform: platform, Message: "collection ID is required"}
 	}
@@ -395,8 +475,12 @@ func (e *Engine) TargetAddToCollection(ctx context.Context, platform TargetPlatf
 	for _, outcome := range outcomes {
 		if outcome.HasSelection && outcome.Selected.Item != nil {
 			item := cloneTargetItem(*outcome.Selected.Item)
-			if item.Platform != "" && item.Platform != platform { return TargetWriteResult{}, &OperationError{Category: ErrorInvalidInput, Operation: "write collection", Platform: platform, Message: fmt.Sprintf("item %q belongs to target %q", item.ID, item.Platform)} }
-			if strings.TrimSpace(item.ID) == "" { return TargetWriteResult{}, &OperationError{Category: ErrorInvalidInput, Operation: "write collection", Platform: platform, Message: "selected item ID is required"} }
+			if item.Platform != "" && item.Platform != platform {
+				return TargetWriteResult{}, &OperationError{Category: ErrorInvalidInput, Operation: "write collection", Platform: platform, Message: fmt.Sprintf("item %q belongs to target %q", item.ID, item.Platform)}
+			}
+			if strings.TrimSpace(item.ID) == "" {
+				return TargetWriteResult{}, &OperationError{Category: ErrorInvalidInput, Operation: "write collection", Platform: platform, Message: "selected item ID is required"}
+			}
 			item.Platform = platform
 			items = append(items, item)
 		}
@@ -410,7 +494,15 @@ func (e *Engine) TargetAddToCollection(ctx context.Context, platform TargetPlatf
 	receipts := make(map[string]struct{})
 	emitReceipt := func(receipt TargetWriteReceipt) {
 		receiptMu.Lock()
-		key := fmt.Sprintf("%t\x00%s", receipt.Succeeded, receipt.ItemID)
+		if receipt.Status == "" {
+			if receipt.Succeeded {
+				receipt.Status = TargetWriteWritten
+			} else {
+				receipt.Status = TargetWriteFailed
+			}
+		}
+		receipt.Succeeded = receipt.Status == TargetWriteWritten || receipt.Status == TargetWriteSkipped
+		key := fmt.Sprintf("%s\x00%s", receipt.Status, receipt.ItemID)
 		if _, exists := receipts[key]; exists {
 			receiptMu.Unlock()
 			return
@@ -428,10 +520,13 @@ func (e *Engine) TargetAddToCollection(ctx context.Context, platform TargetPlatf
 		emitReceipt(receipt)
 	})
 	for _, itemID := range result.Succeeded {
-		emitReceipt(TargetWriteReceipt{ItemID: itemID, Succeeded: true})
+		emitReceipt(TargetWriteReceipt{ItemID: itemID, Succeeded: true, Status: TargetWriteWritten})
+	}
+	for _, itemID := range result.Skipped {
+		emitReceipt(TargetWriteReceipt{ItemID: itemID, Succeeded: true, Status: TargetWriteSkipped})
 	}
 	for _, failure := range result.Failed {
-		emitReceipt(TargetWriteReceipt{ItemID: failure.ItemID, Reason: failure.Reason})
+		emitReceipt(TargetWriteReceipt{ItemID: failure.ItemID, Status: TargetWriteFailed, Reason: failure.Reason})
 	}
 	result.Platform, result.CollectionID = platform, collectionID
 	result.Succeeded = append([]string(nil), result.Succeeded...)
@@ -439,14 +534,14 @@ func (e *Engine) TargetAddToCollection(ctx context.Context, platform TargetPlatf
 	result.Failed = append([]TargetWriteFailure(nil), result.Failed...)
 	if writeErr != nil {
 		category := ErrorPartialWrite
-		if len(result.Succeeded) == 0 {
+		if len(result.Succeeded)+len(result.Skipped) == 0 {
 			category = ErrorWriteFailed
 		}
 		return result, targetError(platform, classifyContext("write collection", category, writeErr))
 	}
 	if len(result.Failed) != 0 {
 		category := ErrorPartialWrite
-		if len(result.Succeeded) == 0 {
+		if len(result.Succeeded)+len(result.Skipped) == 0 {
 			category = ErrorWriteFailed
 		}
 		return result, &OperationError{Category: category, Operation: "write collection", Platform: platform, Message: fmt.Sprintf("%d item(s) failed", len(result.Failed))}
@@ -503,7 +598,9 @@ func rankTarget(strategy TargetMatchStrategy, platform TargetPlatform, song mode
 	values := cloneTargetMatchResults(strategy.Rank(song, cloneTargetItems(items), len(items)))
 	for index := range values {
 		values[index].Song = song
-		if values[index].Item != nil { values[index].Item.Platform = platform }
+		if values[index].Item != nil {
+			values[index].Item.Platform = platform
+		}
 	}
 	return values
 }
@@ -532,7 +629,7 @@ type legacyTarget struct {
 
 func legacyTargetRegistration(match MatchClient, account AccountClient, strategy MatchStrategy) TargetRegistration {
 	adapter := &legacyTarget{match: match, account: account, strategy: strategy}
-	return TargetRegistration{Platform: TargetBilibili, Auth: adapter, Search: adapter, Collections: adapter, Writer: adapter, Strategy: adapter}
+	return TargetRegistration{Platform: TargetBilibili, Auth: adapter, Search: adapter, Collections: adapter, Writer: adapter, Strategy: adapter, Identities: []SearchIdentity{SearchIdentityAnonymous, SearchIdentitySession}}
 }
 
 // BilibiliTargetRegistration adapts the internal Bilibili compatibility
@@ -551,6 +648,12 @@ func BilibiliTargetRegistrationWithStrategy(match MatchClient, account AccountCl
 }
 
 func (a *legacyTarget) Login(ctx context.Context, opts LoginOptions, update func(LoginUpdate)) (TargetAccount, error) {
+	if !opts.UseStoredCookies && opts.UseStoredCredentials {
+		opts.UseStoredCookies = true
+	}
+	if !opts.AllowQR && opts.Interactive {
+		opts.AllowQR = true
+	}
 	value, err := a.account.Login(ctx, opts, update)
 	return TargetAccount{Platform: TargetBilibili, ID: strconv.FormatInt(value.ID, 10), Name: value.Name}, err
 }
@@ -563,8 +666,17 @@ func (a *legacyTarget) ResetIdentity(ctx context.Context) error {
 	return resetter.ResetAnonymousIdentity(ctx)
 }
 func (a *legacyTarget) Search(ctx context.Context, request SearchRequest) (TargetSearchResponse, error) {
+	page := 1
+	if request.Cursor != "" {
+		parsed, err := strconv.Atoi(request.Cursor)
+		if err != nil || parsed < 1 {
+			return TargetSearchResponse{}, errors.New("invalid Bilibili search cursor")
+		}
+		page = parsed
+	}
+	request.Page = page
 	response, err := searchLegacy(ctx, a.match, request)
-	result := TargetSearchResponse{CacheHit: response.CacheHit, RemoteRequest: response.RemoteRequest}
+	result := TargetSearchResponse{CacheHit: response.CacheHit, RemoteRequest: response.RemoteRequest, NextCursor: strconv.Itoa(page + 1)}
 	for _, video := range response.Videos {
 		result.Items = append(result.Items, targetItemFromVideo(video))
 	}
@@ -583,8 +695,19 @@ func (a *legacyTarget) ListCollections(ctx context.Context) ([]TargetCollection,
 	return result, err
 }
 func (a *legacyTarget) CreateCollection(ctx context.Context, request CreateCollectionRequest) (TargetCollection, error) {
-	value, err := a.account.CreateFavorite(ctx, CreateFavoriteRequest(request))
-	return TargetCollection{Platform: TargetBilibili, ID: strconv.FormatInt(value.ID, 10), Title: value.Title, Count: value.Count, ItemCount: value.MediaCount}, err
+	if request.Privacy == CollectionPrivacyUnlisted {
+		return TargetCollection{}, unsupported(TargetBilibili, "create unlisted collection")
+	}
+	private := request.Private
+	if request.Privacy != "" {
+		private = request.Privacy == CollectionPrivacyPrivate
+	}
+	value, err := a.account.CreateFavorite(ctx, CreateFavoriteRequest{Title: request.Title, Intro: request.Intro, Private: private})
+	privacy := CollectionPrivacyPublic
+	if private {
+		privacy = CollectionPrivacyPrivate
+	}
+	return TargetCollection{Platform: TargetBilibili, ID: strconv.FormatInt(value.ID, 10), Title: value.Title, Count: value.Count, ItemCount: value.MediaCount, Privacy: privacy}, err
 }
 func (a *legacyTarget) AddToCollection(ctx context.Context, id string, items []TargetItem, receipt func(TargetWriteReceipt)) (TargetWriteResult, error) {
 	favoriteID, err := strconv.ParseInt(id, 10, 64)
@@ -599,17 +722,21 @@ func (a *legacyTarget) AddToCollection(ctx context.Context, id string, items []T
 	if reporting, ok := a.account.(AccountClientWithWriteReceipts); ok {
 		value, err = reporting.AddToFavoriteWithReceipts(ctx, favoriteID, videos, func(r WriteReceipt) {
 			if receipt != nil {
-				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: r.BVID, Succeeded: r.Succeeded, Reason: r.Reason})
+				status := TargetWriteFailed
+				if r.Succeeded {
+					status = TargetWriteWritten
+				}
+				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: r.BVID, Succeeded: r.Succeeded, Status: status, Reason: r.Reason})
 			}
 		})
 	} else {
 		value, err = a.account.AddToFavorite(ctx, favoriteID, videos)
 		if receipt != nil {
 			for _, itemID := range value.Succeeded {
-				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: itemID, Succeeded: true})
+				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: itemID, Succeeded: true, Status: TargetWriteWritten})
 			}
 			for _, failure := range value.Failed {
-				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: failure.BVID, Reason: failure.Reason})
+				receipt(TargetWriteReceipt{Platform: TargetBilibili, CollectionID: id, ItemID: failure.BVID, Status: TargetWriteFailed, Reason: failure.Reason})
 			}
 		}
 	}

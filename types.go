@@ -26,6 +26,8 @@ func (s Song) AllSearchKeywords() []string {
 func (s Song) StableSourceID() string { return songToInternal(s).StableSourceID() }
 
 type Video struct {
+	// Platform is empty for legacy Bilibili values and explicit for target projections.
+	Platform      TargetPlatform
 	BVID          string
 	AID           int64
 	Title         string
@@ -34,6 +36,9 @@ type Video struct {
 	PlayCount     int64
 	FavoriteCount int64
 	DanmakuCount  int64
+	ChannelID     string
+	LikeCount     int64
+	CommentCount  int64
 	Description   string
 	Tags          []string
 	IsVerified    bool
@@ -45,7 +50,19 @@ type TargetPlatform string
 const (
 	// TargetBilibili is the Bilibili conversion target.
 	TargetBilibili TargetPlatform = "bilibili"
+	// TargetYouTube is the YouTube conversion target.
+	TargetYouTube TargetPlatform = "youtube"
 )
+
+// TargetCapabilities describes the operations available for a built-in target.
+type TargetCapabilities struct {
+	Search      bool             `json:"search"`
+	Strategy    bool             `json:"strategy"`
+	Login       bool             `json:"login"`
+	Collections bool             `json:"collections"`
+	Write       bool             `json:"write"`
+	Identities  []SearchIdentity `json:"identities,omitempty"`
+}
 
 // TargetAccount is a caller-owned target identity snapshot.
 type TargetAccount struct {
@@ -65,6 +82,9 @@ type TargetItem struct {
 	PlayCount     int64          `json:"playCount"`
 	FavoriteCount int64          `json:"favoriteCount"`
 	DanmakuCount  int64          `json:"danmakuCount"`
+	ChannelID     string         `json:"channelID,omitempty"`
+	LikeCount     int64          `json:"likeCount,omitempty"`
+	CommentCount  int64          `json:"commentCount,omitempty"`
 	Description   string         `json:"description"`
 	Tags          []string       `json:"tags,omitempty"`
 	IsVerified    bool           `json:"isVerified"`
@@ -96,12 +116,22 @@ type TargetMatchResult struct {
 
 // TargetCollection is a caller-owned target collection snapshot.
 type TargetCollection struct {
-	Platform  TargetPlatform `json:"platform"`
-	ID        string         `json:"id"`
-	Title     string         `json:"title"`
-	Count     int            `json:"count"`
-	ItemCount int            `json:"itemCount"`
+	Platform  TargetPlatform    `json:"platform"`
+	ID        string            `json:"id"`
+	Title     string            `json:"title"`
+	Count     int               `json:"count"`
+	ItemCount int               `json:"itemCount"`
+	Privacy   CollectionPrivacy `json:"privacy,omitempty"`
 }
+
+// CollectionPrivacy is a target collection visibility policy.
+type CollectionPrivacy string
+
+const (
+	CollectionPrivacyPrivate  CollectionPrivacy = "private"
+	CollectionPrivacyPublic   CollectionPrivacy = "public"
+	CollectionPrivacyUnlisted CollectionPrivacy = "unlisted"
+)
 
 // CollectionReference identifies a collection without embedding mutable data.
 type CollectionReference struct {
@@ -117,6 +147,8 @@ type CreateCollectionRequest struct {
 	Title   string `json:"title"`
 	Intro   string `json:"intro"`
 	Private bool   `json:"private"`
+	// Privacy takes precedence over Private when non-empty.
+	Privacy CollectionPrivacy `json:"privacy,omitempty"`
 }
 
 // TargetWriteFailure reports one failed target item write.
@@ -136,14 +168,41 @@ type TargetWriteResult struct {
 
 // TargetWriteReceipt reports one durable target collection write attempt.
 type TargetWriteReceipt struct {
-	Platform     TargetPlatform `json:"platform"`
-	CollectionID string         `json:"collectionID"`
-	ItemID       string         `json:"itemID"`
-	Succeeded    bool           `json:"succeeded"`
-	Reason       string         `json:"reason,omitempty"`
+	Platform     TargetPlatform    `json:"platform"`
+	CollectionID string            `json:"collectionID"`
+	ItemID       string            `json:"itemID"`
+	Succeeded    bool              `json:"succeeded"`
+	Status       TargetWriteStatus `json:"status,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
 }
 
-func (v Video) URL() string { return "https://www.bilibili.com/video/" + v.BVID }
+// TargetWriteStatus identifies the durable outcome of one target write.
+type TargetWriteStatus string
+
+const (
+	TargetWriteWritten TargetWriteStatus = "written"
+	TargetWriteSkipped TargetWriteStatus = "skipped"
+	TargetWriteFailed  TargetWriteStatus = "failed"
+)
+
+func (v Video) URL() string {
+	if v.Platform == TargetYouTube {
+		return "https://www.youtube.com/watch?v=" + v.BVID
+	}
+	return "https://www.bilibili.com/video/" + v.BVID
+}
+
+// URL returns the canonical public URL for this target item.
+func (v TargetItem) URL() string {
+	switch v.Platform {
+	case TargetYouTube:
+		return "https://www.youtube.com/watch?v=" + v.ID
+	case TargetBilibili:
+		return "https://www.bilibili.com/video/" + v.ID
+	default:
+		return ""
+	}
+}
 
 // MatchResult represents either a selected result returned by Match or one
 // ranked candidate returned by SearchCandidates/in Candidates.
@@ -300,6 +359,7 @@ type ProgressEvent struct {
 	Collection         *TargetCollection
 	TargetWriteReceipt *TargetWriteReceipt
 	QRPayload          string
+	AuthorizationURL   string
 	At                 time.Time
 }
 
@@ -326,4 +386,6 @@ type StoredState struct {
 	KeywordProfiles map[string]string
 	Cookies         []Cookie
 	HasCookies      bool
+	// TargetCredentials contains opaque versioned credentials by target.
+	TargetCredentials map[TargetPlatform][]byte
 }

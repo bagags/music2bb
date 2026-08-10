@@ -35,6 +35,7 @@ type ProgressEvent struct {
 	Collection         *TargetCollection
 	TargetWriteReceipt *TargetWriteReceipt
 	QRPayload          string
+	AuthorizationURL   string
 	At                 time.Time
 }
 
