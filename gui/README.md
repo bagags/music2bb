@@ -12,8 +12,9 @@ the reusable root Go API, but are intentionally outside this GUI phase.
 
 - Parse Kugou, Apple Music playlists and albums, and generic online playlists, including the same
   verified Chromium fallback used by the CLI.
-- Automatic or fully manual Bilibili matching, standard/classical profiles,
-  custom weights, anonymous/session/automatic identity selection, persistent
+- Automatic or fully manual Bilibili matching, standard/classical modes,
+  validated keyword-profile selection plus list/import/export, custom weights,
+  anonymous/session/automatic identity selection, persistent
   search cache, refresh, request budgets, and concurrent matching.
 - A persistent operation banner with real progress, elapsed/idle time, the
   current song, prominent cancellation, per-song logs, request/cache counters,

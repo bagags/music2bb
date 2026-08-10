@@ -267,7 +267,7 @@ func (a *App) layoutSideNav(gtx layout.Context) layout.Dimensions {
 	return background(gtx, colorSurfaceLow, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(16), Right: unit.Dp(12), Bottom: unit.Dp(16), Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, 0, 8)
-			for i, title := range []string{"转换工作区", "账号", "收藏夹", "Chromium", "缓存与恢复", "关于"} {
+			for i, title := range []string{"转换工作区", "账号", "收藏夹", "Chromium", "Profiles", "缓存与恢复", "关于"} {
 				i, title := i, title
 				if i == 0 || i == 3 {
 					section := "转换任务"
@@ -292,8 +292,8 @@ func (a *App) layoutSideNav(gtx layout.Context) layout.Dimensions {
 func (a *App) layoutTopNav(gtx layout.Context) layout.Dimensions {
 	return background(gtx, colorSurfaceLow, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Right: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 6)
-			for i, title := range []string{"转换", "账号", "收藏夹", "浏览器", "缓存", "关于"} {
+			children := make([]layout.FlexChild, 0, 7)
+			for i, title := range []string{"转换", "账号", "收藏夹", "浏览器", "Profiles", "缓存", "关于"} {
 				i, title := i, title
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.navButton(gtx, i, title) }))
 			}
@@ -304,7 +304,7 @@ func (a *App) layoutTopNav(gtx layout.Context) layout.Dimensions {
 
 func (a *App) navButton(gtx layout.Context, index int, title string) layout.Dimensions {
 	button := material.Button(a.theme, &a.nav[index], title)
-	button.Background = colorSurfaceContainer
+	button.Background = color.NRGBA{}
 	button.Color = colorOnSurfaceVariant
 	button.CornerRadius = unit.Dp(20)
 	if a.activeTab == index {
@@ -325,6 +325,8 @@ func (a *App) layoutPage(gtx layout.Context) layout.Dimensions {
 			return a.layoutFavorites(gtx)
 		case tabBrowser:
 			return a.layoutBrowser(gtx)
+		case tabProfiles:
+			return a.layoutProfiles(gtx)
 		case tabStorage:
 			return a.layoutStorage(gtx)
 		case tabAbout:
@@ -369,7 +371,7 @@ func background(gtx layout.Context, bg color.NRGBA, content layout.Widget) layou
 }
 
 func (a *App) card(gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return roundedSurface(gtx, colorSurfaceContainer, unit.Dp(18), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+	return roundedSurface(gtx, colorSurfaceContainer, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(20)).Layout(gtx, content)
 	})
 }
@@ -398,7 +400,7 @@ func (a *App) editor(gtx layout.Context, editor *widget.Editor, hint string) lay
 		border = colorPrimary
 	}
 	if editor.SingleLine {
-		minHeight := gtx.Dp(unit.Dp(44))
+		minHeight := gtx.Dp(unit.Dp(56))
 		if gtx.Constraints.Max.Y >= minHeight {
 			gtx.Constraints.Min.Y = minHeight
 		}

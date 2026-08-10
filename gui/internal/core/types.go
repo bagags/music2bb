@@ -10,6 +10,7 @@ import (
 
 // Backend is the stable public engine surface consumed by the desktop app.
 type Backend interface {
+	ResolveKeywordProfile(music2bb.KeywordProfile) (music2bb.KeywordProfile, string, error)
 	LoginWithOptions(context.Context, music2bb.LoginOptions, music2bb.Observer) (music2bb.Account, error)
 	Logout(context.Context) error
 	ResetAnonymousIdentity(context.Context) error

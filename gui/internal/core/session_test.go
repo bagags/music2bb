@@ -17,6 +17,14 @@ type fakeBackend struct {
 	searchErrs    []error
 	searchRuns    int
 	beforeReceipt func()
+	matchOptions  music2bb.MatchOptions
+}
+
+func (f *fakeBackend) ResolveKeywordProfile(profile music2bb.KeywordProfile) (music2bb.KeywordProfile, string, error) {
+	if profile == "" {
+		profile = music2bb.KeywordProfileDefault
+	}
+	return profile, "profile-sha256", nil
 }
 
 func (f *fakeBackend) LoginWithOptions(context.Context, music2bb.LoginOptions, music2bb.Observer) (music2bb.Account, error) {
@@ -27,8 +35,9 @@ func (f *fakeBackend) ResetAnonymousIdentity(context.Context) error { return nil
 func (f *fakeBackend) ParsePlaylistWithOptions(context.Context, string, music2bb.ParseOptions, music2bb.Observer) ([]music2bb.Song, error) {
 	return nil, nil
 }
-func (f *fakeBackend) Match(_ context.Context, songs []music2bb.Song, _ music2bb.MatchOptions, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
+func (f *fakeBackend) Match(_ context.Context, songs []music2bb.Song, options music2bb.MatchOptions, observer music2bb.Observer) ([]music2bb.MatchResult, error) {
 	f.matchRuns++
+	f.matchOptions = options
 	result := make([]music2bb.MatchResult, len(songs))
 	for i, song := range songs {
 		video := music2bb.Video{BVID: "BV" + song.Name, Title: song.Name}
@@ -39,6 +48,22 @@ func (f *fakeBackend) Match(_ context.Context, songs []music2bb.Song, _ music2bb
 		}
 	}
 	return result, nil
+}
+
+func TestSessionPassesKeywordProfileToMatcher(t *testing.T) {
+	backend := &fakeBackend{dir: t.TempDir()}
+	options := DefaultOptions()
+	options.KeywordProfile = "custom"
+	session, err := NewSession(backend, "https://example.test/list", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Match(context.Background(), []music2bb.Song{{Name: "one"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if backend.matchOptions.Profile != "custom" {
+		t.Fatalf("profile = %q", backend.matchOptions.Profile)
+	}
 }
 func (f *fakeBackend) SearchCandidatesWithOptions(context.Context, music2bb.Song, string, music2bb.CandidateSearchOptions) ([]music2bb.MatchResult, error) {
 	index := f.searchRuns

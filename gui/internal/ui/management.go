@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image"
-	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/op/paint"
@@ -239,6 +238,117 @@ func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
 	})
 }
 
+func (a *App) layoutProfiles(gtx layout.Context) layout.Dimensions {
+	return a.pageList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.sectionTitle(gtx, "关键词 Profiles", "查看、导入、导出并选择与 CLI 共用的完整 TOML 关键词配置")
+			}),
+			layout.Rigid(spacer(10)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.md3Button(gtx, &a.refreshProfiles, "刷新列表", buttonTonal)
+			}),
+			layout.Rigid(spacer(10)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.card(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.sectionTitle(gtx, fmt.Sprintf("已发现 %d 个 Profile", len(a.profiles)), "点击条目即可设为下一次转换使用的 Profile")
+						}),
+						layout.Rigid(spacer(6)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if len(a.profiles) == 0 {
+								return a.label(gtx, "尚未加载", true)
+							}
+							return a.profileList.Layout(gtx, len(a.profiles), func(gtx layout.Context, index int) layout.Dimensions {
+								if index >= len(a.profileClicks) {
+									return layout.Dimensions{}
+								}
+								profile := a.profiles[index]
+								for a.profileClicks[index].Clicked(gtx) {
+									if profile.Valid {
+										a.selectedProfile = profile.Name
+										a.keywordProfile.SetText(profile.Name)
+										a.status = "已选择 Profile：" + profile.Name
+									}
+								}
+								background := colorSurfaceHigh
+								if a.selectedProfile == profile.Name {
+									background = colorSecondaryCont
+								}
+								return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return a.profileClicks[index].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return roundedSurface(gtx, background, unit.Dp(12), colorOutlineVariant, unit.Dp(1), func(gtx layout.Context) layout.Dimensions {
+											return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												status := "有效"
+												if !profile.Valid {
+													status = "无效：" + profile.ValidationError
+												}
+												if profile.Default {
+													status = "默认 · " + status
+												}
+												return layout.Flex{}.Layout(gtx,
+													layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return a.label(gtx, profile.Name, false) }),
+													layout.Flexed(2, func(gtx layout.Context) layout.Dimensions { return a.label(gtx, status, true) }),
+												)
+											})
+										})
+									})
+								})
+							})
+						}),
+					)
+				})
+			}),
+			layout.Rigid(spacer(10)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.card(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.sectionTitle(gtx, "导入 Profile", "导入前会严格校验 TOML；名称留空时使用源文件名")
+						}),
+						layout.Rigid(spacer(6)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.editor(gtx, &a.profileImportPath, "源 .toml 文件完整路径")
+						}),
+						layout.Rigid(spacer(6)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.editor(gtx, &a.profileImportName, "导入名称（可选）")
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return material.CheckBox(a.theme, &a.profileForce, "允许覆盖同名文件").Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.md3Button(gtx, &a.importProfile, "校验并导入", buttonFilled)
+						}),
+					)
+				})
+			}),
+			layout.Rigid(spacer(10)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.card(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.sectionTitle(gtx, "导出所选 Profile", "目标路径省略 .toml 时会自动补全")
+						}),
+						layout.Rigid(spacer(6)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.editor(gtx, &a.profileExportPath, "目标文件完整路径")
+						}),
+						layout.Rigid(spacer(6)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return material.CheckBox(a.theme, &a.profileExportForce, "允许覆盖已有导出文件").Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.md3Button(gtx, &a.exportProfile, "导出所选", buttonOutlined)
+						}),
+					)
+				})
+			}),
+		)
+	})
+}
+
 func (a *App) layoutStorage(gtx layout.Context) layout.Dimensions {
 	kinds := []struct {
 		kind          state.CacheKind
@@ -365,5 +475,3 @@ func (a *App) layoutAbout(gtx layout.Context) layout.Dimensions {
 		)
 	})
 }
-
-var _ = strings.Builder{}

@@ -327,6 +327,13 @@ func (s *Store) SaveOutcome(outcome music2bb.MatchResult) error {
 	}
 	outcome = cloneOutcome(outcome)
 	outcome.Song.SourceID = outcome.Song.StableSourceID()
+	if manual, ok, err := s.loadDecision(outcome.Song.SourceID); err != nil {
+		return err
+	} else if ok && s.now().Sub(manual.UpdatedAt) >= decisionTTL {
+		if err := os.Remove(s.decisionPath(outcome.Song.SourceID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove expired manual decision: %w", err)
+		}
+	}
 	now := s.now().UTC()
 	entry := checkpointSong{Platform: s.target, SourceID: outcome.Song.SourceID, Outcome: outcome, UpdatedAt: now}
 	s.doc.Songs[outcome.Song.SourceID] = entry

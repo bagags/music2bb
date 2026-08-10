@@ -18,6 +18,80 @@ func TestPlaylistIDIgnoresTrackingAndUsesProviderIdentity(t *testing.T) {
 	}
 }
 
+func TestStoreFingerprintInvalidatesOnlyAutomaticOutcomes(t *testing.T) {
+	dir := t.TempDir()
+	song := music2bb.Song{Name: "Song", Artist: "Artist"}
+	video := music2bb.Video{BVID: "BV1"}
+	outcome := music2bb.MatchResult{Song: song, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}
+	first := New(dir, "https://example.com/list")
+	first.SetMatchFingerprint(music2bb.TargetBilibili, music2bb.MatchModeStandard, "default", "one")
+	if err := first.SaveOutcome(outcome); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.SaveWriteReceipt(music2bb.WriteReceipt{FavoriteID: 7, BVID: "BV1", Succeeded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Compact(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := New(dir, "https://example.com/list")
+	second.SetMatchFingerprint(music2bb.TargetBilibili, music2bb.MatchModeClassical, "default", "two")
+	restored, err := second.Restore([]music2bb.Song{song}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored) != 0 {
+		t.Fatalf("stale automatic outcome restored: %#v", restored)
+	}
+	writes, err := second.SuccessfulWrites(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := writes["BV1"]; !ok {
+		t.Fatal("fingerprint change discarded successful write receipt")
+	}
+}
+
+func TestStoreFreshPreservesSuccessfulWrites(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir, "https://example.com/list")
+	store.SetMatchFingerprint(music2bb.TargetBilibili, music2bb.MatchModeStandard, "default", "one")
+	if err := store.SaveWriteReceipt(music2bb.WriteReceipt{FavoriteID: 9, BVID: "BV9", Succeeded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Restore(nil, true); err != nil {
+		t.Fatal(err)
+	}
+	writes, err := store.SuccessfulWrites(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := writes["BV9"]; !ok {
+		t.Fatal("fresh reset discarded successful write receipt")
+	}
+}
+
+func TestStoreRemovesExpiredDecisionWhenSavingReplacement(t *testing.T) {
+	dir := t.TempDir()
+	song := music2bb.Song{Name: "Song"}
+	video := music2bb.Video{BVID: "BV1"}
+	outcome := music2bb.MatchResult{Song: song, Video: &video, HasSelection: true, SearchStatus: music2bb.SearchStatusCompleted}
+	store := New(dir, "https://example.com/list")
+	store.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+	if err := store.SaveDecision(outcome, false); err != nil {
+		t.Fatal(err)
+	}
+	decisionPath := store.decisionPath(song.StableSourceID())
+	store.now = func() time.Time { return time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC) }
+	if err := store.SaveOutcome(outcome); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(decisionPath); !os.IsNotExist(err) {
+		t.Fatalf("expired decision still exists: %v", err)
+	}
+}
+
 func TestLegacySnapshotAndJournalMigrateToV2(t *testing.T) {
 	root := t.TempDir()
 	rawURL := "https://example.com/legacy"

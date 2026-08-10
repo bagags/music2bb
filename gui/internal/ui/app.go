@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/font/gofont"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -28,6 +30,7 @@ const (
 	tabAccount
 	tabFavorites
 	tabBrowser
+	tabProfiles
 	tabStorage
 	tabAbout
 )
@@ -45,7 +48,7 @@ type App struct {
 
 	messages                   chan uiMessage
 	activeTab                  int
-	nav                        [6]widget.Clickable
+	nav                        [7]widget.Clickable
 	dialogTitle, dialogMessage string
 	dialogUntil                time.Time
 
@@ -74,7 +77,8 @@ type App struct {
 	weightOfficial    widget.Editor
 	weightPopularity  widget.Editor
 	weightUploader    widget.Editor
-	profile           widget.Enum
+	matchMode         widget.Enum
+	keywordProfile    widget.Editor
 	identity          widget.Enum
 	browserPolicy     widget.Enum
 	manualMode        widget.Bool
@@ -133,6 +137,19 @@ type App struct {
 	installBrowser widget.Clickable
 	clearBrowser   widget.Clickable
 
+	profiles           []state.ProfileRecord
+	profileList        widget.List
+	profileClicks      []widget.Clickable
+	selectedProfile    string
+	profileImportPath  widget.Editor
+	profileImportName  widget.Editor
+	profileExportPath  widget.Editor
+	profileForce       widget.Bool
+	profileExportForce widget.Bool
+	refreshProfiles    widget.Clickable
+	importProfile      widget.Clickable
+	exportProfile      widget.Clickable
+
 	cacheStatuses map[state.CacheKind]state.CacheStatus
 	cacheChecks   map[state.CacheKind]*widget.Bool
 	refreshCache  widget.Clickable
@@ -170,16 +187,23 @@ func New(window *app.Window, backend core.Backend, version string) *App {
 		cacheChecks:   make(map[state.CacheKind]*widget.Bool),
 	}
 	a.releaseChecker = music2bb.NewReleaseChecker(version)
+	a.theme.Shaper = newTextShaper()
 	a.theme.Palette.Bg = colorBackground
 	a.theme.Palette.Fg = colorOnSurface
 	a.theme.Palette.ContrastBg = colorPrimary
 	a.theme.Palette.ContrastFg = colorOnPrimary
 	a.theme.TextSize = unit.Sp(15)
+	a.theme.FingerSize = unit.Dp(48)
 
 	a.playlistURL.SingleLine = true
 	a.searchQuery.SingleLine = true
 	a.bvidInput.SingleLine = true
 	a.themeColor.SingleLine = true
+	a.keywordProfile.SingleLine = true
+	a.profileImportPath.SingleLine = true
+	a.profileImportName.SingleLine = true
+	a.profileExportPath.SingleLine = true
+	a.keywordProfile.SetText(string(music2bb.KeywordProfileDefault))
 	a.themeColor.SetText("#BCC3FF")
 	a.setThemeSliders(colorPrimary)
 	a.themeMode.Value = "system"
@@ -194,13 +218,14 @@ func New(window *app.Window, backend core.Backend, version string) *App {
 		editor.SingleLine = true
 		editor.SetText(value)
 	}
-	a.profile.Value = string(music2bb.MatchModeStandard)
+	a.matchMode.Value = string(music2bb.MatchModeStandard)
 	a.identity.Value = "auto"
 	a.browserPolicy.Value = string(music2bb.BrowserAuto)
 	a.allowQR.Value = true
 	a.songList.List.Axis = layout.Vertical
 	a.candidateList.List.Axis = layout.Vertical
 	a.favoriteList.List.Axis = layout.Vertical
+	a.profileList.List.Axis = layout.Vertical
 	a.pageList.List.Axis = layout.Vertical
 	a.stageList.List.Axis = layout.Vertical
 	a.logList.List.Axis = layout.Vertical
@@ -209,6 +234,10 @@ func New(window *app.Window, backend core.Backend, version string) *App {
 	}
 	a.status = "就绪"
 	return a
+}
+
+func newTextShaper() *text.Shaper {
+	return text.NewShaper(text.WithCollection(gofont.Collection()))
 }
 
 func (a *App) Run() error {
@@ -349,6 +378,9 @@ func (a *App) handleActions(gtx layout.Context) {
 	for i := range a.nav {
 		for a.nav[i].Clicked(gtx) {
 			a.activeTab = i
+			if i == tabProfiles && a.profiles == nil {
+				a.reloadProfiles()
+			}
 		}
 	}
 	for a.cancelOp.Clicked(gtx) {
@@ -406,12 +438,12 @@ func (a *App) handleActions(gtx layout.Context) {
 	}
 	for a.openVideo.Clicked(gtx) {
 		if out := a.currentOutcome(); out != nil && out.Video != nil {
-			_ = openURL(out.Video.URL())
+			a.openExternal(out.Video.URL())
 		}
 	}
 	for a.openSource.Clicked(gtx) {
 		if strings.HasPrefix(a.playlistURL.Text(), "http") {
-			_ = openURL(a.playlistURL.Text())
+			a.openExternal(a.playlistURL.Text())
 		}
 	}
 	for a.loadFavorites.Clicked(gtx) {
@@ -441,6 +473,15 @@ func (a *App) handleActions(gtx layout.Context) {
 	for a.clearBrowser.Clicked(gtx) {
 		a.browserClearAction()
 	}
+	for a.refreshProfiles.Clicked(gtx) {
+		a.reloadProfiles()
+	}
+	for a.importProfile.Clicked(gtx) {
+		a.importProfileAction()
+	}
+	for a.exportProfile.Clicked(gtx) {
+		a.exportProfileAction()
+	}
 	for a.refreshCache.Clicked(gtx) {
 		a.cacheStatusAction()
 	}
@@ -448,16 +489,16 @@ func (a *App) handleActions(gtx layout.Context) {
 		a.cacheClearAction()
 	}
 	for a.openProject.Clicked(gtx) {
-		_ = openURL("https://github.com/bagags/music2bb")
+		a.openExternal("https://github.com/bagags/music2bb-go")
 	}
 	for a.openLicense.Clicked(gtx) {
-		_ = openURL("https://github.com/bagags/music2bb/blob/dev/LICENSE.md")
+		a.openExternal("https://github.com/bagags/music2bb-go/blob/dev/LICENSE.md")
 	}
 	for a.updateCheck.Clicked(gtx) {
 		a.checkUpdateAction()
 	}
 	for a.openReleases.Clicked(gtx) {
-		_ = openURL("https://github.com/bagags/music2bb-go/releases")
+		a.openExternal("https://github.com/bagags/music2bb-go/releases")
 	}
 	for a.applyTheme.Clicked(gtx) {
 		if err := a.applyThemeColor(a.themeColor.Text()); err != nil {
@@ -472,6 +513,12 @@ func (a *App) handleActions(gtx layout.Context) {
 		_ = a.applyThemeColor(a.themeColor.Text())
 		a.setThemeSliders(colorPrimary)
 		a.status = "已恢复默认主题色"
+	}
+}
+
+func (a *App) openExternal(target string) {
+	if err := openURL(target); err != nil {
+		a.fail(fmt.Errorf("打开外部链接: %w", err))
 	}
 }
 
@@ -597,7 +644,11 @@ func (a *App) readOptions() (core.Options, error) {
 	if defaults.SearchBudget, err = positiveInt(a.searchBudget.Text()); err != nil {
 		return defaults, fmt.Errorf("请求预算: %w", err)
 	}
-	defaults.Mode = music2bb.MatchMode(a.profile.Value)
+	defaults.Mode = music2bb.MatchMode(a.matchMode.Value)
+	defaults.KeywordProfile = music2bb.KeywordProfile(strings.TrimSpace(a.keywordProfile.Text()))
+	if defaults.KeywordProfile == "" {
+		defaults.KeywordProfile = music2bb.KeywordProfileDefault
+	}
 	defaults.Identity = a.identity.Value
 	defaults.BrowserPolicy = music2bb.BrowserPolicy(a.browserPolicy.Value)
 	defaults.Manual, defaults.ReviewAll, defaults.AllowQR = a.manualMode.Value, a.reviewAll.Value, a.allowQR.Value
@@ -783,7 +834,12 @@ func (a *App) reloadFavorites() {
 	if a.session == nil {
 		options := core.DefaultOptions()
 		options.AllowQR = a.allowQR.Value
-		a.session, _ = core.NewSession(a.backend, "desktop:favorites", options)
+		session, err := core.NewSession(a.backend, "desktop:favorites", options)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		a.session = session
 	}
 	a.begin("正在读取收藏夹…", func(ctx context.Context) uiMessage {
 		favorites, err := a.session.ListFavorites(ctx, a.observer())
@@ -807,7 +863,12 @@ func (a *App) createFavoriteAction() {
 	}
 	if a.session == nil {
 		options := core.DefaultOptions()
-		a.session, _ = core.NewSession(a.backend, "desktop:favorites", options)
+		session, err := core.NewSession(a.backend, "desktop:favorites", options)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		a.session = session
 	}
 	a.begin("正在创建收藏夹…", func(ctx context.Context) uiMessage {
 		favorite, err := a.session.CreateFavorite(ctx, music2bb.CreateFavoriteRequest{Title: title, Intro: intro, Private: !public}, a.observer())
@@ -852,7 +913,11 @@ func (a *App) writeAction() {
 func (a *App) loginAction() {
 	options := core.DefaultOptions()
 	options.AllowQR = a.allowQR.Value
-	session, _ := core.NewSession(a.backend, "desktop:account", options)
+	session, err := core.NewSession(a.backend, "desktop:account", options)
+	if err != nil {
+		a.fail(err)
+		return
+	}
 	a.begin("正在登录…", func(ctx context.Context) uiMessage {
 		account, err := session.Login(ctx, a.observer())
 		return func(app *App) {
@@ -895,8 +960,13 @@ func (a *App) resetAnonymousAction() {
 }
 
 func (a *App) browserStatusAction() {
+	manager := a.backend.Browser()
+	if manager == nil {
+		a.fail(errorsText("当前后端不支持浏览器管理"))
+		return
+	}
 	a.begin("正在读取 Chromium 状态…", func(ctx context.Context) uiMessage {
-		status, err := a.backend.Browser().Status(ctx)
+		status, err := manager.Status(ctx)
 		return func(app *App) {
 			if err != nil {
 				app.fail(err)
@@ -908,8 +978,13 @@ func (a *App) browserStatusAction() {
 }
 
 func (a *App) browserInstallAction() {
+	manager := a.backend.Browser()
+	if manager == nil {
+		a.fail(errorsText("当前后端不支持浏览器管理"))
+		return
+	}
 	a.begin("正在安装并校验 Chromium…", func(ctx context.Context) uiMessage {
-		status, err := a.backend.Browser().Install(ctx, true)
+		status, err := manager.Install(ctx, true)
 		return func(app *App) {
 			if err != nil {
 				app.fail(err)
@@ -921,8 +996,13 @@ func (a *App) browserInstallAction() {
 }
 
 func (a *App) browserClearAction() {
+	manager := a.backend.Browser()
+	if manager == nil {
+		a.fail(errorsText("当前后端不支持浏览器管理"))
+		return
+	}
 	a.begin("正在清除 Chromium…", func(ctx context.Context) uiMessage {
-		err := a.backend.Browser().Clear(ctx)
+		err := manager.Clear(ctx)
 		return func(app *App) {
 			if err != nil {
 				app.fail(err)
@@ -930,6 +1010,98 @@ func (a *App) browserClearAction() {
 			}
 			app.browserLoaded = false
 			app.status = "Chromium 缓存已清除"
+		}
+	})
+}
+
+func (a *App) profileStore() (*state.ProfileStore, error) {
+	configDir, _ := a.backend.PersistentStatePaths()
+	return state.NewProfileStore(configDir)
+}
+
+func (a *App) reloadProfiles() {
+	store, err := a.profileStore()
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.begin("正在读取 Profiles…", func(context.Context) uiMessage {
+		profiles, listErr := store.List()
+		return func(app *App) {
+			if listErr != nil {
+				app.fail(listErr)
+				return
+			}
+			app.profiles = profiles
+			app.profileClicks = make([]widget.Clickable, len(profiles))
+			app.status = fmt.Sprintf("已读取 %d 个 Profile", len(profiles))
+		}
+	})
+}
+
+func (a *App) importProfileAction() {
+	source := strings.TrimSpace(a.profileImportPath.Text())
+	if source == "" {
+		a.fail(errorsText("请输入要导入的 .toml 文件路径"))
+		return
+	}
+	name, force := strings.TrimSpace(a.profileImportName.Text()), a.profileForce.Value
+	store, err := a.profileStore()
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.begin("正在校验并导入 Profile…", func(context.Context) uiMessage {
+		profile, importErr := store.Import(source, name, force)
+		var profiles []state.ProfileRecord
+		if importErr == nil {
+			profiles, importErr = store.List()
+		}
+		return func(app *App) {
+			if importErr != nil {
+				app.fail(importErr)
+				return
+			}
+			app.selectedProfile = profile.Name
+			app.keywordProfile.SetText(profile.Name)
+			app.profileImportPath.SetText("")
+			app.profileImportName.SetText("")
+			app.profileForce.Value = false
+			app.profiles = profiles
+			app.profileClicks = make([]widget.Clickable, len(profiles))
+			app.status = "已导入并选择 Profile：" + profile.Name
+			if force {
+				app.status += "；若本次运行已加载过同名 Profile，请重启应用以使用新内容"
+			}
+		}
+	})
+}
+
+func (a *App) exportProfileAction() {
+	name := strings.TrimSpace(a.selectedProfile)
+	if name == "" {
+		name = strings.TrimSpace(a.keywordProfile.Text())
+	}
+	destination := strings.TrimSpace(a.profileExportPath.Text())
+	if name == "" || destination == "" {
+		a.fail(errorsText("请先选择 Profile 并填写导出目标路径"))
+		return
+	}
+	force := a.profileExportForce.Value
+	store, err := a.profileStore()
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.begin("正在导出 Profile…", func(context.Context) uiMessage {
+		profile, exportErr := store.Export(name, destination, force)
+		return func(app *App) {
+			if exportErr != nil {
+				app.fail(exportErr)
+				return
+			}
+			app.profileExportForce.Value = false
+			app.status = "已导出 Profile：" + profile.Path
 		}
 	})
 }

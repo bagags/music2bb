@@ -205,6 +205,10 @@ func (a *App) layoutConversionOptions(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(spacer(8)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.compactEditor(gtx, &a.keywordProfile, "关键词 Profile（不含 .toml）")
+			}),
+			layout.Rigid(spacer(8)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Spacing: layout.SpaceBetween}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return a.compactEditor(gtx, &a.searchPages, "每查询页数")
@@ -220,7 +224,7 @@ func (a *App) layoutConversionOptions(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return a.enumGroup(gtx, "匹配策略", &a.profile, []enumOption{{"standard", "标准（歌手导向）"}, {"classical", "古典（作品导向）"}})
+						return a.enumGroup(gtx, "匹配策略", &a.matchMode, []enumOption{{"standard", "标准（歌手导向）"}, {"classical", "古典（作品导向）"}})
 					}),
 					layout.Rigid(spacerH(14)),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
