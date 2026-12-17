@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/playlist"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/playlist"
 )
 
 // ProviderID joins Kugou URL identification to its independently assembled

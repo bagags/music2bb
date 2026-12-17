@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/netx"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/netx"
 )
 
 var ErrNoCookieFile = errors.New("bilibili: cookie file does not exist")

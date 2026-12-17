@@ -2,7 +2,7 @@
 
 set -eu
 
-repository="${MUSIC2BB_REPOSITORY:-bagags/music2bb-go}"
+repository="${MUSIC2BB_REPOSITORY:-bagags/music2bb}"
 release_origin="${MUSIC2BB_RELEASE_ORIGIN:-https://github.com}"
 install_dir="${MUSIC2BB_INSTALL_DIR:-${HOME}/.local/bin}"
 data_dir="${MUSIC2BB_DATA_DIR:-${HOME}/.local/share/music2bb}"

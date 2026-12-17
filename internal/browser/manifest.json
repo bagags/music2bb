@@ -127,12 +127,12 @@
       "chromium_commit": "24394684caab9de1b7f4a3a2f83636e3d1449b56",
       "source_url": "https://chromium.googlesource.com/chromium/src/+/24394684caab9de1b7f4a3a2f83636e3d1449b56",
       "license_url": "https://chromium.googlesource.com/chromium/src/+/24394684caab9de1b7f4a3a2f83636e3d1449b56/LICENSE",
-      "archive_url": "https://github.com/bagags/music2bb-go/releases/download/chromium-152.0.7951.0-r1661846/chromium-linux-arm64.zip",
+      "archive_url": "https://github.com/bagags/music2bb/releases/download/chromium-152.0.7951.0-r1661846/chromium-linux-arm64.zip",
       "archive_generation": "chromium-152.0.7951.0-r1661846",
       "sha256": "",
       "executable": "chrome-linux/chrome",
       "archive_bytes": 0,
-      "build_recipe_url": "https://github.com/bagags/music2bb-go/blob/main/.github/workflows/chromium-linux-arm64.yml"
+      "build_recipe_url": "https://github.com/bagags/music2bb/blob/main/.github/workflows/chromium-linux-arm64.yml"
     }
   }
 }

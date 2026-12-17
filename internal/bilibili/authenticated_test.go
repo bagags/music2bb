@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/model"
+	"github.com/bagags/music2bb/internal/model"
 )
 
 // This destructive canary is doubly opt-in: it requires the authenticated

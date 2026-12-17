@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$repository = if ($env:MUSIC2BB_REPOSITORY) { $env:MUSIC2BB_REPOSITORY } else { 'bagags/music2bb-go' }
+$repository = if ($env:MUSIC2BB_REPOSITORY) { $env:MUSIC2BB_REPOSITORY } else { 'bagags/music2bb' }
 $releaseOrigin = if ($env:MUSIC2BB_RELEASE_ORIGIN) { $env:MUSIC2BB_RELEASE_ORIGIN.TrimEnd('/') } else { 'https://github.com' }
 if (-not $InstallDir) {
   if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not available' }

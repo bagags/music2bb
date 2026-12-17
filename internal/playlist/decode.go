@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bagags/music2bb-go/internal/model"
+	"github.com/bagags/music2bb/internal/model"
 )
 
 // FieldTitleOptions configure a reusable source-field title extractor.

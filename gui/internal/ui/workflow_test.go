@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 func TestConvertStagesUnlockInOrder(t *testing.T) {

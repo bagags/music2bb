@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 func (a *App) runLogin(ctx context.Context, args []string) int {

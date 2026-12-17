@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 const emptyProfile = "version = 1\nwhitelist = []\nblacklist = []\nregex = []\n"

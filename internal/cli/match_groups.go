@@ -3,7 +3,7 @@ package cli
 import (
 	"strings"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 const classicalAutomaticTotal = 45.0

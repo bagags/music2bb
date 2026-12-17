@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/playlist"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/playlist"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher/flags"
 )

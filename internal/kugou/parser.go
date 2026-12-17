@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/playlist"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/playlist"
 )
 
 var jsonScriptPattern = regexp.MustCompile(`(?is)<script[^>]*(?:application/json|__NEXT_DATA__)[^>]*>(.*?)</script>`)

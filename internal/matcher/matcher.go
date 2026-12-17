@@ -14,10 +14,10 @@ import (
 	"unicode/utf8"
 
 	catalogue "github.com/bagags/classical-catalogue-id-parser"
-	classicalmeta "github.com/bagags/music2bb-go/internal/classical"
-	"github.com/bagags/music2bb-go/internal/config"
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/service"
+	classicalmeta "github.com/bagags/music2bb/internal/classical"
+	"github.com/bagags/music2bb/internal/config"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 const (

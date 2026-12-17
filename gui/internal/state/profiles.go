@@ -3,7 +3,7 @@ package state
 import (
 	"path/filepath"
 
-	"github.com/bagags/music2bb-go/internal/config"
+	"github.com/bagags/music2bb/internal/config"
 )
 
 // ProfileRecord describes one keyword profile shown by the desktop UI.

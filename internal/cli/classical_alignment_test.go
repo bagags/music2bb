@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 func TestAlignClassicalWorkSelectionsChoosesSharedCompleteVideo(t *testing.T) {

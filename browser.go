@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/bagags/music2bb-go/internal/browser"
+	"github.com/bagags/music2bb/internal/browser"
 )
 
 type BrowserStatus struct {

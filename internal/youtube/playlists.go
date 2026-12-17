@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 func (c *Client) ListCollections(ctx context.Context) ([]service.TargetCollection, error) {

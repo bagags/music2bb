@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/playlist"
+	"github.com/bagags/music2bb/internal/playlist"
 )
 
 func TestLiveAppleMusicExtractionMatchesDeclaredCount(t *testing.T) {

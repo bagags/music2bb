@@ -182,7 +182,7 @@ func validateSnapshotArtifact(artifact Artifact) error {
 
 func validateProjectArtifact(artifact Artifact) error {
 	tag := fmt.Sprintf("chromium-%s-r%d", artifact.Version, artifact.Revision)
-	wantPrefix := "https://github.com/bagags/music2bb-go/releases/download/" + tag + "/"
+	wantPrefix := "https://github.com/bagags/music2bb/releases/download/" + tag + "/"
 	if artifact.ArchiveGeneration != tag || !strings.HasPrefix(artifact.URL, wantPrefix) || artifact.BuildRecipeURL == "" {
 		return fmt.Errorf("project build URLs do not match immutable browser release %s", tag)
 	}

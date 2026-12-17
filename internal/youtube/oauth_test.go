@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/service"
 	"golang.org/x/oauth2"
 )
 

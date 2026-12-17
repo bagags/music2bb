@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	defaultRepository  = "bagags/music2bb-go"
+	defaultRepository  = "bagags/music2bb"
 	defaultAPIBaseURL  = "https://api.github.com"
 	maxMetadataBytes   = 2 << 20
 	maxChecksumBytes   = 16 << 10

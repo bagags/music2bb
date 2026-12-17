@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/bagags/music2bb-go/internal/selfupdate"
+	"github.com/bagags/music2bb/internal/selfupdate"
 )
 
 // UpdateInfo describes the latest verified release available for this build.

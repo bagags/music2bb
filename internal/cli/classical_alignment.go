@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	catalogue "github.com/bagags/classical-catalogue-id-parser"
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 var alignmentMovementCuePattern = regexp.MustCompile(`(?i)(?:^|[:;,/\(\[\-–—])\s*(?:[ivxlcdm]+|[1-9][0-9]?)\s*[\.、:\)\]]|\b(?:movement|movt|mvt)\.?\s*(?:[ivxlcdm]+|[1-9][0-9]?)\b|第\s*(?:[一二三四五六七八九十百]+|[1-9][0-9]?)\s*乐章`)

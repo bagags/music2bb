@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 	qrcode "github.com/skip2/go-qrcode"
 )
 

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/netx"
+	"github.com/bagags/music2bb/internal/netx"
 )
 
 func TestLiveDirectExtraction(t *testing.T) {

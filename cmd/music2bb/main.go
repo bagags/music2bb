@@ -6,9 +6,9 @@ import (
 	"os"
 	"os/signal"
 
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/internal/cli"
-	"github.com/bagags/music2bb-go/internal/selfupdate"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/internal/cli"
+	"github.com/bagags/music2bb/internal/selfupdate"
 	"golang.org/x/term"
 )
 

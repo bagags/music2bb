@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/netx"
+	"github.com/bagags/music2bb/internal/netx"
 )
 
 type apiEnvelope struct {

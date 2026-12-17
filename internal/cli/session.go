@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 // conversionSession is the shared controller boundary used by both terminal

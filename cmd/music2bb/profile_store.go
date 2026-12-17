@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/bagags/music2bb-go/internal/cli"
-	"github.com/bagags/music2bb-go/internal/config"
+	"github.com/bagags/music2bb/internal/cli"
+	"github.com/bagags/music2bb/internal/config"
 )
 
 type cliProfileStore struct {

@@ -13,8 +13,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/m2bb-gui/internal/state"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/m2bb-gui/internal/state"
 )
 
 func TestAuditCapture(t *testing.T) {

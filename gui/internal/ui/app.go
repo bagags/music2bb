@@ -19,9 +19,9 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/m2bb-gui/internal/core"
-	"github.com/bagags/music2bb-go/m2bb-gui/internal/state"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/m2bb-gui/internal/core"
+	"github.com/bagags/music2bb/m2bb-gui/internal/state"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -489,16 +489,16 @@ func (a *App) handleActions(gtx layout.Context) {
 		a.cacheClearAction()
 	}
 	for a.openProject.Clicked(gtx) {
-		a.openExternal("https://github.com/bagags/music2bb-go")
+		a.openExternal("https://github.com/bagags/music2bb")
 	}
 	for a.openLicense.Clicked(gtx) {
-		a.openExternal("https://github.com/bagags/music2bb-go/blob/dev/LICENSE.md")
+		a.openExternal("https://github.com/bagags/music2bb/blob/dev/LICENSE.md")
 	}
 	for a.updateCheck.Clicked(gtx) {
 		a.checkUpdateAction()
 	}
 	for a.openReleases.Clicked(gtx) {
-		a.openExternal("https://github.com/bagags/music2bb-go/releases")
+		a.openExternal("https://github.com/bagags/music2bb/releases")
 	}
 	for a.applyTheme.Clicked(gtx) {
 		if err := a.applyThemeColor(a.themeColor.Text()); err != nil {

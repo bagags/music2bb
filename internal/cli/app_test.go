@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 type fakeBackend struct {
@@ -969,8 +969,8 @@ func TestLicenseIncludesRequiredNotices(t *testing.T) {
 		"GPL-3.0-only",
 		"WITHOUT ANY",
 		"WARRANTY;",
-		"https://github.com/bagags/music2bb-go/blob/main/LICENSE.md",
-		"Source: https://github.com/bagags/music2bb-go",
+		"https://github.com/bagags/music2bb/blob/main/LICENSE.md",
+		"Source: https://github.com/bagags/music2bb",
 		"CHROMIUM_CREDITS.html",
 		"CHROMIUM_PROVENANCE.json",
 		"https://chromium.googlesource.com/chromium/src/",

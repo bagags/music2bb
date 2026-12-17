@@ -16,8 +16,8 @@ music2bb is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
 A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
-License: https://github.com/bagags/music2bb-go/blob/main/LICENSE.md
-Source: https://github.com/bagags/music2bb-go
+License: https://github.com/bagags/music2bb/blob/main/LICENSE.md
+Source: https://github.com/bagags/music2bb
 
 Release packages do not embed Chromium. They include THIRD_PARTY_NOTICES.md,
 CHROMIUM_CREDITS.html, CHROMIUM_PROVENANCE.md, and CHROMIUM_PROVENANCE.json.

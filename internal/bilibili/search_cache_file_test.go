@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/model"
+	"github.com/bagags/music2bb/internal/model"
 )
 
 func TestFileSearchCacheRoundTripAndCorruptionQuarantine(t *testing.T) {

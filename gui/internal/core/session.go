@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/m2bb-gui/internal/state"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/m2bb-gui/internal/state"
 )
 
 // Session owns one conversion and mirrors the CLI's identity, recovery, and

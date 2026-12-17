@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 func inputError(operation, message string) error {

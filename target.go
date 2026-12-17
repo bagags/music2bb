@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 // Target is a handle to one immutable built-in conversion target.

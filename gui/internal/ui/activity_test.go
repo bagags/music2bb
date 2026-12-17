@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 func TestRuntimeTelemetryTracksOutcomeAndFormatsVisibleLog(t *testing.T) {

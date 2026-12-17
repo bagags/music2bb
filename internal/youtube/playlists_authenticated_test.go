@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 func TestAuthenticatedReadOnlyPlaylistListingCanary(t *testing.T) {

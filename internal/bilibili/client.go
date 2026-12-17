@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/netx"
+	"github.com/bagags/music2bb/internal/netx"
 )
 
 const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"

@@ -10,17 +10,17 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/applemusic"
-	"github.com/bagags/music2bb-go/internal/bilibili"
-	"github.com/bagags/music2bb-go/internal/browser"
-	"github.com/bagags/music2bb-go/internal/config"
-	"github.com/bagags/music2bb-go/internal/kugou"
-	"github.com/bagags/music2bb-go/internal/matcher"
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/netx"
-	"github.com/bagags/music2bb-go/internal/playlist"
-	"github.com/bagags/music2bb-go/internal/service"
-	"github.com/bagags/music2bb-go/internal/youtube"
+	"github.com/bagags/music2bb/internal/applemusic"
+	"github.com/bagags/music2bb/internal/bilibili"
+	"github.com/bagags/music2bb/internal/browser"
+	"github.com/bagags/music2bb/internal/config"
+	"github.com/bagags/music2bb/internal/kugou"
+	"github.com/bagags/music2bb/internal/matcher"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/netx"
+	"github.com/bagags/music2bb/internal/playlist"
+	"github.com/bagags/music2bb/internal/service"
+	"github.com/bagags/music2bb/internal/youtube"
 )
 
 type Options struct {

@@ -103,7 +103,7 @@ existing release.
 - Commit position: `refs/heads/main@{#1661846}`
 - Chromium commit: `24394684caab9de1b7f4a3a2f83636e3d1449b56`
 - `depot_tools` commit: `1709e20d5ca2afe97bfa726168719c3b77eb9883`
-- Planned archive: <https://github.com/bagags/music2bb-go/releases/download/chromium-152.0.7951.0-r1661846/chromium-linux-arm64.zip>
+- Planned archive: <https://github.com/bagags/music2bb/releases/download/chromium-152.0.7951.0-r1661846/chromium-linux-arm64.zip>
 - Source: <https://chromium.googlesource.com/chromium/src/+/24394684caab9de1b7f4a3a2f83636e3d1449b56>
 - License: <https://chromium.googlesource.com/chromium/src/+/24394684caab9de1b7f4a3a2f83636e3d1449b56/LICENSE>
 - Build recipe: [`.github/workflows/chromium-linux-arm64.yml`](.github/workflows/chromium-linux-arm64.yml)

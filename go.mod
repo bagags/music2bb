@@ -1,4 +1,4 @@
-module github.com/bagags/music2bb-go
+module github.com/bagags/music2bb
 
 go 1.26
 

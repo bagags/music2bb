@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/netx"
+	"github.com/bagags/music2bb/internal/netx"
 )
 
 type navData struct {

@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/statecontract"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/statecontract"
 )
 
 const (

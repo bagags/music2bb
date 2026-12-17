@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/bagags/music2bb-go/statecontract"
+	"github.com/bagags/music2bb/statecontract"
 )
 
 type CacheKind string

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/bagags/music2bb-go/internal/config"
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/config"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 func TestNewBuildsProductionGraphWithoutNetwork(t *testing.T) {

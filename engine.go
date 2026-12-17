@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/bilibili"
-	"github.com/bagags/music2bb-go/internal/browser"
-	"github.com/bagags/music2bb-go/internal/config"
-	"github.com/bagags/music2bb-go/internal/playlist"
-	"github.com/bagags/music2bb-go/internal/service"
-	"github.com/bagags/music2bb-go/internal/wiring"
+	"github.com/bagags/music2bb/internal/bilibili"
+	"github.com/bagags/music2bb/internal/browser"
+	"github.com/bagags/music2bb/internal/config"
+	"github.com/bagags/music2bb/internal/playlist"
+	"github.com/bagags/music2bb/internal/service"
+	"github.com/bagags/music2bb/internal/wiring"
 )
 
 type Engine struct {

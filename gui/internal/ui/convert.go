@@ -10,8 +10,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-	music2bb "github.com/bagags/music2bb-go"
-	"github.com/bagags/music2bb-go/m2bb-gui/internal/core"
+	music2bb "github.com/bagags/music2bb"
+	"github.com/bagags/music2bb/m2bb-gui/internal/core"
 )
 
 func (a *App) layoutConvert(gtx layout.Context) layout.Dimensions {

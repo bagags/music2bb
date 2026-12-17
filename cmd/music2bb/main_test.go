@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bagags/music2bb-go/internal/cli"
+	"github.com/bagags/music2bb/internal/cli"
 )
 
 func TestMainConsumesPublicBackend(t *testing.T) {
@@ -17,15 +17,15 @@ func TestMainConsumesPublicBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowedInternal := map[string]bool{
-		"github.com/bagags/music2bb-go/internal/cli":        true,
-		"github.com/bagags/music2bb-go/internal/selfupdate": true,
+		"github.com/bagags/music2bb/internal/cli":        true,
+		"github.com/bagags/music2bb/internal/selfupdate": true,
 	}
 	for _, imported := range file.Imports {
 		path, err := strconv.Unquote(imported.Path.Value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasPrefix(path, "github.com/bagags/music2bb-go/internal/") && !allowedInternal[path] {
+		if strings.HasPrefix(path, "github.com/bagags/music2bb/internal/") && !allowedInternal[path] {
 			t.Errorf("main directly imports backend implementation %s", path)
 		}
 	}

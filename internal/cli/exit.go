@@ -3,7 +3,7 @@ package cli
 import (
 	"errors"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 const (

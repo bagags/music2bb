@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/bagags/music2bb-go/internal/model"
+	"github.com/bagags/music2bb/internal/model"
 )
 
 // Coordinator routes a validated source through provider optimizations and,

@@ -32,27 +32,27 @@
 macOS 或 Linux 使用一行命令安装：
 
 ```bash
-curl -fsSL https://github.com/bagags/music2bb-go/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/bagags/music2bb/releases/latest/download/install.sh | sh
 ```
 
 Windows PowerShell 使用：
 
 ```powershell
-irm https://github.com/bagags/music2bb-go/releases/latest/download/install.ps1 | iex
+irm https://github.com/bagags/music2bb/releases/latest/download/install.ps1 | iex
 ```
 
 安装器自动识别 amd64/arm64，下载对应的 GitHub Release，校验随附的 SHA-256 后再安装。macOS/Linux 默认安装到 `~/.local/bin`，并在需要时把该目录加入当前 shell 的启动配置；Windows 默认安装到 `%LOCALAPPDATA%\Programs\music2bb` 并更新用户级 `PATH`。两者均不需要管理员权限。shell 安装后若提示 PATH 已更新，请重新打开终端，之后可在任何目录直接运行 `music2bb`。
 
-也可以从 [GitHub Releases](https://github.com/bagags/music2bb-go/releases) 手动下载与平台对应的压缩包，并使用随附的 `.sha256` 或 `checksums.txt` 校验。压缩包包含不内置浏览器的单文件程序、GPLv3 许可证、非官方与无隶属关系声明、第三方软件声明、完整 Chromium credits、精确来源记录和对应源码信息。直接安装当前源码则使用：
+也可以从 [GitHub Releases](https://github.com/bagags/music2bb/releases) 手动下载与平台对应的压缩包，并使用随附的 `.sha256` 或 `checksums.txt` 校验。压缩包包含不内置浏览器的单文件程序、GPLv3 许可证、非官方与无隶属关系声明、第三方软件声明、完整 Chromium credits、精确来源记录和对应源码信息。直接安装当前源码则使用：
 
 ```bash
-go install github.com/bagags/music2bb-go/cmd/music2bb@latest
+go install github.com/bagags/music2bb/cmd/music2bb@latest
 ```
 
 本地构建：
 
 ```bash
-git clone https://github.com/bagags/music2bb-go.git music2bb
+git clone https://github.com/bagags/music2bb.git music2bb
 cd music2bb
 go build -trimpath -o music2bb ./cmd/music2bb
 ```
@@ -285,7 +285,7 @@ music2bb browser clear
 CLI 只通过公共包调用后端：
 
 ```go
-import music2bb "github.com/bagags/music2bb-go"
+import music2bb "github.com/bagags/music2bb"
 
 engine, err := music2bb.New(music2bb.Config{})
 if err != nil {

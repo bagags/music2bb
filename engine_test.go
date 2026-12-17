@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/model"
-	"github.com/bagags/music2bb-go/internal/service"
+	"github.com/bagags/music2bb/internal/model"
+	"github.com/bagags/music2bb/internal/service"
 )
 
 type memoryStorage struct {

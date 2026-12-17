@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bagags/music2bb-go/internal/model"
+	"github.com/bagags/music2bb/internal/model"
 )
 
 type favoriteListData struct {

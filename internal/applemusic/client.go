@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bagags/music2bb-go/internal/netx"
-	"github.com/bagags/music2bb-go/internal/playlist"
+	"github.com/bagags/music2bb/internal/netx"
+	"github.com/bagags/music2bb/internal/playlist"
 )
 
 const maxResponseBytes int64 = 16 << 20

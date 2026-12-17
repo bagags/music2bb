@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	music2bb "github.com/bagags/music2bb-go"
+	music2bb "github.com/bagags/music2bb"
 )
 
 // Backend is the stable public engine surface consumed by the desktop app.
